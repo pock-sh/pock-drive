@@ -1529,5 +1529,37 @@ CREATE INDEX IF NOT EXISTS versions_pending ON versions (created_by, created_at)
 CREATE INDEX IF NOT EXISTS versions_sha256 ON versions (sha256) WHERE (sha256 IS NOT NULL);
 CREATE INDEX IF NOT EXISTS webhooks_node ON webhooks (node_id) WHERE (disabled_at IS NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS events_id_uniq ON events (id);
+CREATE TABLE IF NOT EXISTS vault_folders (
+    folder_id TEXT PRIMARY KEY,
+    salt_b64 TEXT NOT NULL,
+    verify_token_b64 TEXT NOT NULL,
+    kdf TEXT NOT NULL DEFAULT 'argon2id',
+    cipher TEXT NOT NULL DEFAULT 'xchacha20poly1305',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    cred_id_b64 TEXT NOT NULL UNIQUE,
+    pubkey_alg INTEGER NOT NULL,
+    pubkey_spki_b64 TEXT NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    last_used_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS webauthn_credentials_user ON webauthn_credentials (user_id);
+
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    challenge TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    rp_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS webauthn_challenges_expiry ON webauthn_challenges (expires_at);
+
 INSERT OR IGNORE INTO settings (key, value) VALUES ('archive_after_days', '0'), ('deep_archive_after_days', '0');
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(content, content='chunks', content_rowid='id');

@@ -32,8 +32,9 @@
         popup_origin: window.location.origin,
         action: action || 'passkey_login',
       });
-      if (bearer) params.set('token', bearer);
-      const url = `${targetOrigin}/auth/desktop-handoff?${params.toString()}`;
+      // The token goes in the fragment: it never reaches the server's logs.
+      const frag = bearer ? '#' + new URLSearchParams({ token: bearer }).toString() : '';
+      const url = `${targetOrigin}/auth/desktop-handoff?${params.toString()}${frag}`;
       const pop = window.open(url, 'pock-passkey-auth', `width=${w},height=${h},left=${left},top=${top},popup=yes`);
       if (!pop) {
         reject(new Error('Popup blocked — allow popups for drive.pock.sh to authenticate with Passkey on ' + targetOrigin.replace(/^https?:\/\//, '')));
@@ -111,18 +112,16 @@
       pubKeyCredParams: opts.pubKeyCredParams,
       timeout: opts.timeout || 120000,
       authenticatorSelection: opts.authenticatorSelection,
+      attestation: opts.attestation || 'none',
     };
     const cred = await navigator.credentials.create({ publicKey: pubKey });
     if (!cred || !cred.response) throw new Error('Passkey creation cancelled');
-    const spki = cred.response.getPublicKey ? cred.response.getPublicKey() : null;
-    if (!spki) throw new Error('Browser did not expose SPKI public key');
-    const alg = cred.response.getPublicKeyAlgorithm ? cred.response.getPublicKeyAlgorithm() : -7;
+    // The drive reads the public key from the attestation object itself.
     return await apiReq(apiBase, '/api/v1/auth/passkeys/register/finish', bearerToken, {
       label: label || 'Touch ID / Hardware Passkey',
       cred_id_b64: b64uEnc(cred.rawId),
       client_data_b64: b64uEnc(cred.response.clientDataJSON),
-      pubkey_alg: alg,
-      pubkey_spki_b64: b64uEnc(spki),
+      attestation_object_b64: b64uEnc(cred.response.attestationObject),
     });
   }
 

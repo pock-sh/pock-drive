@@ -3,26 +3,24 @@ package core
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 var fedV3SchemaDone schemaFlag
 
+// ensureFederationV3Schema creates the federated inbox on SQLite and libSQL
+// drives (federation runs only there). Vault folders and passkeys are in the
+// migrations (0114 on PostgreSQL, sqlite/schema.sql) on both.
 func (s *Service) ensureFederationV3Schema(ctx context.Context) error {
 	if fedV3SchemaDone.Load(s.DB) {
 		return nil
@@ -35,33 +33,6 @@ func (s *Service) ensureFederationV3Schema(ctx context.Context) error {
 		return nil
 	}
 	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS vault_folders (
-			folder_id TEXT PRIMARY KEY,
-			salt_b64 TEXT NOT NULL,
-			verify_token_b64 TEXT NOT NULL,
-			kdf TEXT NOT NULL DEFAULT 'argon2id',
-			cipher TEXT NOT NULL DEFAULT 'xchacha20poly1305',
-			created_by TEXT NOT NULL DEFAULT '',
-			created_at INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE IF NOT EXISTS webauthn_credentials (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL,
-			label TEXT NOT NULL,
-			cred_id_b64 TEXT NOT NULL UNIQUE,
-			pubkey_alg INTEGER NOT NULL,
-			pubkey_spki_b64 TEXT NOT NULL,
-			sign_count INTEGER NOT NULL DEFAULT 0,
-			created_at INTEGER NOT NULL DEFAULT 0,
-			last_used_at INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE IF NOT EXISTS webauthn_challenges (
-			challenge TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL DEFAULT '',
-			kind TEXT NOT NULL,
-			rp_id TEXT NOT NULL,
-			expires_at INTEGER NOT NULL
-		)`,
 		`CREATE TABLE IF NOT EXISTS federated_inbox (
 			id TEXT PRIMARY KEY,
 			kind TEXT NOT NULL,
@@ -98,79 +69,127 @@ type VaultFolderConfig struct {
 	CreatedAt      int64  `json:"created_at,omitempty"`
 }
 
-func (s *Service) EnableVaultFolder(ctx context.Context, a Actor, folderID, saltB64, verifyTokenB64 string) (*VaultFolderConfig, error) {
-	_ = s.ensureFederationV3Schema(ctx)
+// vaultFolder loads the folder a vault route names with the caller's access:
+// not found when they can't read it, forbidden when manage is asked for and
+// they can't manage it (the role that changes how everyone's files in it are
+// stored).
+func (s *Service) vaultFolder(ctx context.Context, a Actor, folderID string, manage bool) (*Node, error) {
 	if a.User == nil {
 		return nil, ErrUnauthorized
 	}
-	folderID = strings.TrimSpace(folderID)
-	if folderID == "" || strings.TrimSpace(saltB64) == "" || strings.TrimSpace(verifyTokenB64) == "" {
-		return nil, &Error{Code: ErrInvalid, Msg: "folder_id, salt_b64, and verify_token_b64 are required"}
+	id, err := uuid.Parse(strings.TrimSpace(folderID))
+	if err != nil {
+		return nil, ErrNotFound
 	}
-	now := time.Now().Unix()
-	_, err := s.DB.Exec(ctx, `
-		INSERT INTO vault_folders (folder_id, salt_b64, verify_token_b64, kdf, cipher, created_by, created_at)
-		VALUES ($1,$2,$3,'argon2id','xchacha20poly1305',$4,$5)
-		ON CONFLICT(folder_id) DO UPDATE SET salt_b64=excluded.salt_b64, verify_token_b64=excluded.verify_token_b64
-	`, folderID, strings.TrimSpace(saltB64), strings.TrimSpace(verifyTokenB64), a.User.ID.String(), now)
+	var n *Node
+	if manage {
+		n, err = s.require(ctx, s.DB, a, id, func(c Can) bool { return c.Manage })
+	} else {
+		n, err = s.loadNode(ctx, s.DB, a, id, false)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &VaultFolderConfig{
-		Enabled:        true,
-		FolderID:       folderID,
-		SaltB64:        strings.TrimSpace(saltB64),
-		VerifyTokenB64: strings.TrimSpace(verifyTokenB64),
-		KDF:            "argon2id",
-		Cipher:         "xchacha20poly1305",
-		CreatedBy:      a.User.ID.String(),
-		CreatedAt:      now,
-	}, nil
+	if n.Kind != "folder" {
+		return nil, errf(ErrInvalid, "only a folder can be a vault")
+	}
+	return n, nil
 }
 
-func (s *Service) GetVaultFolder(ctx context.Context, folderID string) (*VaultFolderConfig, error) {
-	_ = s.ensureFederationV3Schema(ctx)
-	out := &VaultFolderConfig{Enabled: false, FolderID: strings.TrimSpace(folderID)}
-	if s.DB == nil || !s.DB.IsSQLite() {
-		return out, nil
+func (s *Service) EnableVaultFolder(ctx context.Context, a Actor, folderID, saltB64, verifyTokenB64 string) (*VaultFolderConfig, error) {
+	saltB64, verifyTokenB64 = strings.TrimSpace(saltB64), strings.TrimSpace(verifyTokenB64)
+	if saltB64 == "" || verifyTokenB64 == "" {
+		return nil, &Error{Code: ErrInvalid, Msg: "folder_id, salt_b64, and verify_token_b64 are required"}
 	}
+	n, err := s.vaultFolder(ctx, a, folderID, true)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.DB.Exec(ctx, `
+		INSERT INTO vault_folders (folder_id, salt_b64, verify_token_b64, kdf, cipher, created_by, created_at)
+		VALUES ($1,$2,$3,'argon2id','xchacha20poly1305',$4,$5)
+		ON CONFLICT(folder_id) DO UPDATE SET salt_b64=excluded.salt_b64, verify_token_b64=excluded.verify_token_b64
+	`, n.ID, saltB64, verifyTokenB64, a.User.ID.String(), time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	return s.vaultConfig(ctx, n.ID)
+}
+
+func (s *Service) vaultConfig(ctx context.Context, id uuid.UUID) (*VaultFolderConfig, error) {
+	out := &VaultFolderConfig{Enabled: false, FolderID: id.String()}
 	err := s.DB.QueryRow(ctx, `
 		SELECT salt_b64, verify_token_b64, kdf, cipher, created_by, created_at
 		FROM vault_folders WHERE folder_id = $1
-	`, out.FolderID).Scan(&out.SaltB64, &out.VerifyTokenB64, &out.KDF, &out.Cipher, &out.CreatedBy, &out.CreatedAt)
-	if err == nil {
-		out.Enabled = true
+	`, id).Scan(&out.SaltB64, &out.VerifyTokenB64, &out.KDF, &out.Cipher, &out.CreatedBy, &out.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	out.Enabled = true
 	return out, nil
 }
 
-func (s *Service) ListVaultFolders(ctx context.Context) ([]VaultFolderConfig, error) {
-	_ = s.ensureFederationV3Schema(ctx)
-	out := []VaultFolderConfig{}
-	if s.DB == nil || !s.DB.IsSQLite() {
-		return out, nil
+// GetVaultFolder needs read access to the folder.
+func (s *Service) GetVaultFolder(ctx context.Context, a Actor, folderID string) (*VaultFolderConfig, error) {
+	n, err := s.vaultFolder(ctx, a, folderID, false)
+	if err != nil {
+		return nil, err
 	}
+	return s.vaultConfig(ctx, n.ID)
+}
+
+// ListVaultFolders lists the vault folders the caller can read.
+func (s *Service) ListVaultFolders(ctx context.Context, a Actor) ([]VaultFolderConfig, error) {
+	if a.User == nil {
+		return nil, ErrUnauthorized
+	}
+	out := []VaultFolderConfig{}
 	rows, err := s.DB.Query(ctx, `SELECT folder_id, salt_b64, verify_token_b64, kdf, cipher, created_by, created_at FROM vault_folders ORDER BY created_at DESC`)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	defer rows.Close()
+	var all []VaultFolderConfig
+	var ids []uuid.UUID
 	for rows.Next() {
 		var v VaultFolderConfig
-		if rows.Scan(&v.FolderID, &v.SaltB64, &v.VerifyTokenB64, &v.KDF, &v.Cipher, &v.CreatedBy, &v.CreatedAt) == nil {
-			v.Enabled = true
+		var id uuid.UUID
+		if err := rows.Scan(&id, &v.SaltB64, &v.VerifyTokenB64, &v.KDF, &v.Cipher, &v.CreatedBy, &v.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		v.Enabled, v.FolderID = true, id.String()
+		all = append(all, v)
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	readable, err := s.readableIDs(ctx, s.DB, a, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, v := range all {
+		if readable[ids[i]] {
 			out = append(out, v)
 		}
 	}
 	return out, nil
 }
 
+// DeleteVaultFolder needs manage access to the folder.
 func (s *Service) DeleteVaultFolder(ctx context.Context, a Actor, folderID string) error {
-	_ = s.ensureFederationV3Schema(ctx)
-	if a.User == nil {
-		return ErrUnauthorized
+	n, err := s.vaultFolder(ctx, a, folderID, true)
+	if err != nil {
+		return err
 	}
-	_, err := s.DB.Exec(ctx, `DELETE FROM vault_folders WHERE folder_id = $1`, strings.TrimSpace(folderID))
+	_, err = s.DB.Exec(ctx, `DELETE FROM vault_folders WHERE folder_id = $1`, n.ID)
 	return err
 }
 
@@ -186,34 +205,14 @@ type PasskeyRecord struct {
 	LastUsedAt int64  `json:"last_used_at"`
 }
 
-func (s *Service) resolveRPID(hostHeader string) string {
-	host := strings.TrimSpace(hostHeader)
-	if host == "" {
-		if u, err := url.Parse(s.serverPublicURL()); err == nil && u.Hostname() != "" {
-			host = u.Hostname()
-		}
+// BeginPasskeyRegister starts registering a passkey for the caller, who must
+// hold a full sign-in (not a narrowed or personal API token).
+func (s *Service) BeginPasskeyRegister(ctx context.Context, a Actor) (map[string]any, error) {
+	if err := RequireSignInCredential(a); err != nil {
+		return nil, err
 	}
-	if i := strings.IndexByte(host, ':'); i >= 0 {
-		host = host[:i]
-	}
-	if host == "" || host == "127.0.0.1" {
-		return "localhost"
-	}
-	return host
-}
-
-func (s *Service) BeginPasskeyRegister(ctx context.Context, a Actor, hostHeader string) (map[string]any, error) {
-	_ = s.ensureFederationV3Schema(ctx)
-	if a.User == nil {
-		return nil, ErrUnauthorized
-	}
-	ch := fedRandomToken(32)
-	rpID := s.resolveRPID(hostHeader)
-	exp := time.Now().Unix() + 300
-	_, err := s.DB.Exec(ctx, `
-		INSERT INTO webauthn_challenges (challenge, user_id, kind, rp_id, expires_at)
-		VALUES ($1,$2,'register',$3,$4)
-	`, ch, a.User.ID.String(), rpID, exp)
+	rpID := s.webauthnRPID()
+	ch, err := s.newWebauthnChallenge(ctx, a.User.ID.String(), "register", rpID)
 	if err != nil {
 		return nil, err
 	}
@@ -238,10 +237,11 @@ func (s *Service) BeginPasskeyRegister(ctx context.Context, a Actor, hostHeader 
 			"displayName": disp,
 		},
 		"pubKeyCredParams": []map[string]any{
-			{"type": "public-key", "alg": -7},
-			{"type": "public-key", "alg": -8},
+			{"type": "public-key", "alg": coseAlgES256},
+			{"type": "public-key", "alg": coseAlgEdDSA},
 		},
-		"timeout": 120000,
+		"timeout":     120000,
+		"attestation": "none",
 		"authenticatorSelection": map[string]any{
 			"residentKey":      "preferred",
 			"userVerification": "preferred",
@@ -249,81 +249,90 @@ func (s *Service) BeginPasskeyRegister(ctx context.Context, a Actor, hostHeader 
 	}, nil
 }
 
+// PasskeyRegisterFinishIn is the browser's PublicKeyCredential from
+// navigator.credentials.create: the public key is read from the attested
+// credential in the attestation object, never taken from the client.
 type PasskeyRegisterFinishIn struct {
-	Label         string `json:"label"`
-	CredIDB64     string `json:"cred_id_b64"`
-	ClientDataB64 string `json:"client_data_b64"`
-	PubKeyAlg     int    `json:"pubkey_alg"`
-	PubKeySPKIB64 string `json:"pubkey_spki_b64"`
+	Label                string `json:"label"`
+	CredIDB64            string `json:"cred_id_b64"`
+	ClientDataB64        string `json:"client_data_b64"`
+	AttestationObjectB64 string `json:"attestation_object_b64"`
 }
 
 func (s *Service) FinishPasskeyRegister(ctx context.Context, a Actor, in PasskeyRegisterFinishIn) (*PasskeyRecord, error) {
-	_ = s.ensureFederationV3Schema(ctx)
-	if a.User == nil {
-		return nil, ErrUnauthorized
+	if err := RequireSignInCredential(a); err != nil {
+		return nil, err
 	}
 	cdBytes, err := b64urlDec(in.ClientDataB64)
 	if err != nil {
 		return nil, &Error{Code: ErrInvalid, Msg: "invalid client_data_b64"}
 	}
-	var cd struct {
-		Type      string `json:"type"`
-		Challenge string `json:"challenge"`
+	attObj, err := b64urlDec(in.AttestationObjectB64)
+	if err != nil || len(attObj) == 0 {
+		return nil, &Error{Code: ErrInvalid, Msg: "attestation_object_b64 is required (the credential's response.attestationObject)"}
 	}
-	if err := json.Unmarshal(cdBytes, &cd); err != nil || cd.Type != "webauthn.create" {
-		return nil, &Error{Code: ErrInvalid, Msg: "invalid webauthn clientDataJSON type"}
+	cd, err := s.parseClientData(cdBytes, "webauthn.create")
+	if err != nil {
+		return nil, err
 	}
-	var chUserID string
-	var exp int64
-	if err := s.DB.QueryRow(ctx, `SELECT user_id, expires_at FROM webauthn_challenges WHERE challenge = $1 AND kind = 'register'`, cd.Challenge).Scan(&chUserID, &exp); err != nil {
-		return nil, &Error{Code: ErrForbidden, Msg: "unknown or expired WebAuthn challenge"}
+	chUserID, rpID, err := s.takeWebauthnChallenge(ctx, cd.Challenge, "register")
+	if err != nil {
+		return nil, errf(ErrForbidden, "unknown or expired passkey challenge; start again")
 	}
-	_, _ = s.DB.Exec(ctx, `DELETE FROM webauthn_challenges WHERE challenge = $1`, cd.Challenge)
-	if exp < time.Now().Unix() || chUserID != a.User.ID.String() {
-		return nil, &Error{Code: ErrForbidden, Msg: "challenge expired or user mismatch"}
+	if chUserID != a.User.ID.String() {
+		return nil, errf(ErrForbidden, "this passkey challenge was issued to someone else")
 	}
-	spki, err := b64urlDec(in.PubKeySPKIB64)
-	if err != nil || len(spki) < 32 {
-		return nil, &Error{Code: ErrInvalid, Msg: "invalid pubkey_spki_b64"}
+	rawAuth, err := parseAttestationObject(attObj)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := x509.ParsePKIXPublicKey(spki); err != nil {
-		return nil, &Error{Code: ErrInvalid, Msg: "unsupported SPKI public key: " + err.Error()}
+	ad, err := parseAuthenticatorData(rawAuth, rpID)
+	if err != nil {
+		return nil, err
 	}
-	alg := in.PubKeyAlg
-	if alg == 0 {
-		alg = -7
+	if ad.flags&authDataAT == 0 || ad.coseKey == nil {
+		return nil, errf(ErrInvalid, "the attestation carries no credential")
+	}
+	credID := b64urlEnc(ad.credID)
+	if c := strings.TrimSpace(in.CredIDB64); c != "" && c != credID {
+		return nil, errf(ErrInvalid, "cred_id_b64 does not match the attested credential")
+	}
+	alg, spki, err := coseToSPKI(ad.coseKey)
+	if err != nil {
+		return nil, err
 	}
 	label := strings.TrimSpace(in.Label)
 	if label == "" {
 		label = "Passkey (" + time.Now().Format("Jan 2") + ")"
 	}
-	id := newID().String()
+	if len(label) > 200 {
+		label = label[:200]
+	}
+	id := newID()
 	now := time.Now().Unix()
 	_, err = s.DB.Exec(ctx, `
 		INSERT INTO webauthn_credentials (id, user_id, label, cred_id_b64, pubkey_alg, pubkey_spki_b64, sign_count, created_at, last_used_at)
-		VALUES ($1,$2,$3,$4,$5,$6,0,$7,0)
-	`, id, a.User.ID.String(), label, strings.TrimSpace(in.CredIDB64), alg, strings.TrimSpace(in.PubKeySPKIB64), now)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0)
+	`, id, a.User.ID, label, credID, alg, b64urlEnc(spki), int64(ad.signCount), now)
+	if isUnique(err) {
+		return nil, errf(ErrConflict, "this passkey is already registered")
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &PasskeyRecord{
-		ID:        id,
+		ID:        id.String(),
 		Label:     label,
-		CredIDB64: strings.TrimSpace(in.CredIDB64),
+		CredIDB64: credID,
 		PubKeyAlg: alg,
+		SignCount: int64(ad.signCount),
 		CreatedAt: now,
 	}, nil
 }
 
-func (s *Service) BeginPasskeyLogin(ctx context.Context, hostHeader string) (map[string]any, error) {
-	_ = s.ensureFederationV3Schema(ctx)
-	ch := fedRandomToken(32)
-	rpID := s.resolveRPID(hostHeader)
-	exp := time.Now().Unix() + 300
-	_, err := s.DB.Exec(ctx, `
-		INSERT INTO webauthn_challenges (challenge, user_id, kind, rp_id, expires_at)
-		VALUES ($1,'','login',$2,$3)
-	`, ch, rpID, exp)
+func (s *Service) BeginPasskeyLogin(ctx context.Context) (map[string]any, error) {
+	rpID := s.webauthnRPID()
+	ch, err := s.newWebauthnChallenge(ctx, "", "login", rpID)
 	if err != nil {
 		return nil, err
 	}
@@ -342,122 +351,116 @@ type PasskeyLoginFinishIn struct {
 	SignatureB64  string `json:"signature_b64"`
 }
 
-func (s *Service) FinishPasskeyLogin(ctx context.Context, in PasskeyLoginFinishIn) (*User, string, error) {
-	_ = s.ensureFederationV3Schema(ctx)
+// FinishPasskeyLogin verifies a WebAuthn assertion and returns the person it
+// signs in. The caller issues the session (and sign-in token) itself, the
+// same way a password sign-in does.
+func (s *Service) FinishPasskeyLogin(ctx context.Context, in PasskeyLoginFinishIn) (*User, error) {
 	cdBytes, err := b64urlDec(in.ClientDataB64)
 	if err != nil {
-		return nil, "", &Error{Code: ErrInvalid, Msg: "invalid client_data_b64"}
+		return nil, &Error{Code: ErrInvalid, Msg: "invalid client_data_b64"}
 	}
-	var cd struct {
-		Type      string `json:"type"`
-		Challenge string `json:"challenge"`
-	}
-	if err := json.Unmarshal(cdBytes, &cd); err != nil || cd.Type != "webauthn.get" {
-		return nil, "", &Error{Code: ErrInvalid, Msg: "invalid webauthn assertion type"}
-	}
-	var rpID string
-	var exp int64
-	if err := s.DB.QueryRow(ctx, `SELECT rp_id, expires_at FROM webauthn_challenges WHERE challenge = $1 AND kind = 'login'`, cd.Challenge).Scan(&rpID, &exp); err != nil {
-		return nil, "", &Error{Code: ErrUnauthorized, Msg: "unknown or expired passkey challenge"}
-	}
-	_, _ = s.DB.Exec(ctx, `DELETE FROM webauthn_challenges WHERE challenge = $1`, cd.Challenge)
-	if exp < time.Now().Unix() {
-		return nil, "", &Error{Code: ErrUnauthorized, Msg: "passkey challenge expired"}
-	}
-
-	var credRecID, userIDStr, spkiB64 string
-	var alg int
-	var prevCount int64
-	if err := s.DB.QueryRow(ctx, `
-		SELECT id, user_id, pubkey_alg, pubkey_spki_b64, sign_count
-		FROM webauthn_credentials WHERE cred_id_b64 = $1
-	`, strings.TrimSpace(in.CredIDB64)).Scan(&credRecID, &userIDStr, &alg, &spkiB64, &prevCount); err != nil {
-		return nil, "", &Error{Code: ErrUnauthorized, Msg: "passkey credential not registered"}
-	}
-
 	authData, err := b64urlDec(in.AuthDataB64)
-	if err != nil || len(authData) < 37 {
-		return nil, "", &Error{Code: ErrInvalid, Msg: "invalid authenticatorData"}
+	if err != nil {
+		return nil, &Error{Code: ErrInvalid, Msg: "invalid auth_data_b64"}
 	}
 	sig, err := b64urlDec(in.SignatureB64)
 	if err != nil || len(sig) == 0 {
-		return nil, "", &Error{Code: ErrInvalid, Msg: "invalid signature"}
+		return nil, &Error{Code: ErrInvalid, Msg: "invalid signature"}
+	}
+	cd, err := s.parseClientData(cdBytes, "webauthn.get")
+	if err != nil {
+		return nil, err
+	}
+	_, rpID, err := s.takeWebauthnChallenge(ctx, cd.Challenge, "login")
+	if err != nil {
+		return nil, err
+	}
+	ad, err := parseAuthenticatorData(authData, rpID)
+	if err != nil {
+		return nil, err
+	}
+
+	var credRecID, userID uuid.UUID
+	var spkiB64 string
+	var prevCount int64
+	err = s.DB.QueryRow(ctx, `
+		SELECT id, user_id, pubkey_spki_b64, sign_count
+		FROM webauthn_credentials WHERE cred_id_b64 = $1
+	`, strings.TrimSpace(in.CredIDB64)).Scan(&credRecID, &userID, &spkiB64, &prevCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errPasskeyFailed
+	}
+	if err != nil {
+		return nil, err
 	}
 	spki, err := b64urlDec(spkiB64)
-	if err != nil {
-		return nil, "", err
-	}
-	pubAny, err := x509.ParsePKIXPublicKey(spki)
-	if err != nil {
-		return nil, "", err
+	if err != nil || !verifyAssertionSignature(spki, authData, cdBytes, sig) {
+		return nil, errPasskeyFailed
 	}
 
-	cdHash := sha256.Sum256(cdBytes)
-	signed := make([]byte, 0, len(authData)+len(cdHash))
-	signed = append(signed, authData...)
-	signed = append(signed, cdHash[:]...)
-
-	switch pk := pubAny.(type) {
-	case *ecdsa.PublicKey:
-		dig := sha256.Sum256(signed)
-		if !ecdsa.VerifyASN1(pk, dig[:], sig) {
-			return nil, "", &Error{Code: ErrUnauthorized, Msg: "ES256 passkey signature invalid"}
-		}
-	case ed25519.PublicKey:
-		if !ed25519.Verify(pk, signed, sig) {
-			return nil, "", &Error{Code: ErrUnauthorized, Msg: "Ed25519 passkey signature invalid"}
-		}
-	default:
-		return nil, "", errors.New("unsupported passkey public key type")
+	// The signature counter must go up (WebAuthn §7.2 step 21) unless the
+	// authenticator keeps none (zero both times). The update is conditional,
+	// so two sign-ins replaying one counter value can't both pass.
+	newCount := int64(ad.signCount)
+	if (newCount != 0 || prevCount != 0) && newCount <= prevCount {
+		return nil, errf(ErrUnauthorized, "passkey sign counter went backwards; the key may have been cloned")
+	}
+	tag, err := s.DB.Exec(ctx, `UPDATE webauthn_credentials SET sign_count = $1, last_used_at = $2
+		WHERE id = $3 AND sign_count = $4`, newCount, time.Now().Unix(), credRecID, prevCount)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errPasskeyFailed
 	}
 
-	newCount := int64(binary.BigEndian.Uint32(authData[33:37]))
-	if newCount > 0 && prevCount > 0 && newCount <= prevCount {
-		return nil, "", &Error{Code: ErrUnauthorized, Msg: "passkey sign counter rollback detected"}
+	u, err := s.UserByID(ctx, userID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, errPasskeyFailed
 	}
-	_, _ = s.DB.Exec(ctx, `UPDATE webauthn_credentials SET sign_count = $1, last_used_at = $2 WHERE id = $3`, newCount, time.Now().Unix(), credRecID)
-
-	uid, err := uuid.Parse(userIDStr)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	u, err := s.UserByID(ctx, uid)
-	if err != nil {
-		return nil, "", err
+	if u.IsService() {
+		return nil, errPasskeyFailed
 	}
-	tok, err := s.issueBearerToken(ctx, u.ID, "Passkey login")
-	if err != nil {
-		return u, "", err
+	if u.DisabledAt != nil {
+		return nil, errf(ErrForbidden, "this account has been disabled")
 	}
-	return u, tok, nil
+	return u, nil
 }
 
 func (s *Service) ListPasskeys(ctx context.Context, a Actor) ([]PasskeyRecord, error) {
-	_ = s.ensureFederationV3Schema(ctx)
 	if a.User == nil {
 		return nil, ErrUnauthorized
 	}
 	out := []PasskeyRecord{}
-	rows, err := s.DB.Query(ctx, `SELECT id, label, cred_id_b64, pubkey_alg, sign_count, created_at, last_used_at FROM webauthn_credentials WHERE user_id = $1 ORDER BY created_at DESC`, a.User.ID.String())
+	rows, err := s.DB.Query(ctx, `SELECT id, label, cred_id_b64, pubkey_alg, sign_count, created_at, last_used_at FROM webauthn_credentials WHERE user_id = $1 ORDER BY created_at DESC`, a.User.ID)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var r PasskeyRecord
-		if rows.Scan(&r.ID, &r.Label, &r.CredIDB64, &r.PubKeyAlg, &r.SignCount, &r.CreatedAt, &r.LastUsedAt) == nil {
-			out = append(out, r)
+		var id uuid.UUID
+		if err := rows.Scan(&id, &r.Label, &r.CredIDB64, &r.PubKeyAlg, &r.SignCount, &r.CreatedAt, &r.LastUsedAt); err != nil {
+			return nil, err
 		}
+		r.ID = id.String()
+		out = append(out, r)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (s *Service) DeletePasskey(ctx context.Context, a Actor, id string) error {
-	_ = s.ensureFederationV3Schema(ctx)
 	if a.User == nil {
 		return ErrUnauthorized
 	}
-	_, err := s.DB.Exec(ctx, `DELETE FROM webauthn_credentials WHERE id = $1 AND user_id = $2`, strings.TrimSpace(id), a.User.ID.String())
+	pid, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return nil // not one of the caller's: nothing to delete (204, as for any other id)
+	}
+	_, err = s.DB.Exec(ctx, `DELETE FROM webauthn_credentials WHERE id = $1 AND user_id = $2`, pid, a.User.ID)
 	return err
 }
 
@@ -635,19 +638,49 @@ func (s *Service) MarkFederatedInboxRead(ctx context.Context, a Actor, id string
 	return nil
 }
 
-// IssueDesktopMountToken mints a scoped odt_ Bearer token for integrated native Disk Mount (/dav).
-func (s *Service) IssueDesktopMountToken(ctx context.Context, a Actor, label string) (string, string, error) {
+// IssueDesktopMountToken mints the bearer token the desktop app mounts /dav
+// with. It is never more than the credential asking for it: the person must
+// be allowed to mount the drive; a token caller's read-only flag, folder
+// limit and kind carry over, and it expires with the caller's token or after
+// lifetime (the session lifetime), whichever is sooner.
+func (s *Service) IssueDesktopMountToken(ctx context.Context, a Actor, label string, lifetime time.Duration) (string, string, time.Time, error) {
 	if a.User == nil {
-		return "", "", ErrUnauthorized
+		return "", "", time.Time{}, ErrUnauthorized
 	}
-	if strings.TrimSpace(label) == "" {
+	if !a.User.Capabilities.Mount {
+		return "", "", time.Time{}, errf(ErrForbidden, "mounting the drive isn't enabled for you; ask an admin")
+	}
+	label = strings.TrimSpace(label)
+	if label == "" {
 		label = "Desktop Disk Mount"
 	}
-	tok, err := s.issueBearerToken(ctx, a.User.ID, label)
-	if err != nil {
-		return "", "", err
+	if len(label) > 200 {
+		label = label[:200]
 	}
-	return tok, strings.TrimRight(s.serverPublicURL(), "/") + "/dav", nil
+	if lifetime <= 0 {
+		lifetime = DefaultSignInLifetime
+	}
+	exp := time.Now().Add(lifetime)
+	kind, readOnly := "session", false
+	var root *uuid.UUID
+	if a.Scope != nil {
+		readOnly, root = a.Scope.ReadOnly, a.Scope.Root
+		if a.Scope.Kind == "api" || a.Scope.Kind == "mount" {
+			kind = a.Scope.Kind
+		}
+		callerExp, err := s.tokenExpiry(ctx, a)
+		if err != nil {
+			return "", "", time.Time{}, err
+		}
+		if callerExp != nil && callerExp.Before(exp) {
+			exp = *callerExp
+		}
+	}
+	tok, err := s.insertBearerToken(ctx, a.User.ID, label, kind, readOnly, root, exp)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	return tok, strings.TrimRight(s.publicBase(), "/") + "/dav", exp, nil
 }
 
 func (s *Service) serverPublicURL() string {
@@ -660,31 +693,78 @@ func (s *Service) serverPublicURL() string {
 
 // ---- Admin User Management Extensions ----
 
+// AdminSetUserDisabled disables or enables an account. Disabling ends its
+// browser sessions at once; its tokens and every sign-in path (password,
+// passkey, single sign-on, the drive app) refuse a disabled account.
 func (s *Service) AdminSetUserDisabled(ctx context.Context, a Actor, targetID uuid.UUID, disabled bool) error {
-	if a.User == nil || !a.User.IsAdmin() {
-		return ErrForbidden
+	if a.User == nil {
+		return ErrUnauthorized
+	}
+	if err := requireAdmin(a); err != nil {
+		return err
 	}
 	if targetID == a.User.ID {
 		return &Error{Code: ErrInvalid, Msg: "cannot disable your own admin account"}
 	}
-	if disabled {
-		_, err := s.DB.Exec(ctx, `UPDATE users SET disabled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = $1`, targetID.String())
-		return err
-	}
-	_, err := s.DB.Exec(ctx, `UPDATE users SET disabled_at = NULL WHERE id = $1`, targetID.String())
-	return err
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var q string
+		if disabled {
+			q = `UPDATE users SET disabled_at = coalesce(disabled_at, now()) WHERE id = $1`
+		} else {
+			q = `UPDATE users SET disabled_at = NULL WHERE id = $1`
+		}
+		tag, err := tx.Exec(ctx, q, targetID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		if disabled {
+			if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, targetID); err != nil {
+				return err
+			}
+		}
+		return s.emit(ctx, tx, a, EventIn{Type: "user.updated", Data: map[string]any{"user_id": targetID, "disabled": disabled}})
+	})
 }
 
+// AdminDeleteUser hard-deletes an account, in one transaction: either the
+// account and its tokens, sessions and passkeys all go, or nothing changes.
+// An account that files, links or the audit log still refer to can't be
+// deleted (409); disable it or remove its access instead.
 func (s *Service) AdminDeleteUser(ctx context.Context, a Actor, targetID uuid.UUID) error {
-	if a.User == nil || !a.User.IsAdmin() {
-		return ErrForbidden
+	if a.User == nil {
+		return ErrUnauthorized
+	}
+	if err := requireAdmin(a); err != nil {
+		return err
 	}
 	if targetID == a.User.ID {
 		return &Error{Code: ErrInvalid, Msg: "cannot delete your own admin account"}
 	}
-	_, _ = s.DB.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, targetID.String())
-	_, _ = s.DB.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, targetID.String())
-	_, _ = s.DB.Exec(ctx, `DELETE FROM webauthn_credentials WHERE user_id = $1`, targetID.String())
-	_, err := s.DB.Exec(ctx, `DELETE FROM users WHERE id = $1`, targetID.String())
-	return err
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var email string
+		err := tx.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, targetID).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		for _, q := range []string{
+			`DELETE FROM api_tokens WHERE user_id = $1`,
+			`DELETE FROM sessions WHERE user_id = $1`,
+			`DELETE FROM webauthn_credentials WHERE user_id = $1`,
+			`DELETE FROM users WHERE id = $1`,
+		} {
+			if _, err := tx.Exec(ctx, q, targetID); err != nil {
+				if isForeignKey(err) {
+					return errf(ErrConflict, "this account still has files, links or recorded activity on the drive; disable it or remove its access instead")
+				}
+				return err
+			}
+		}
+		return s.emit(ctx, tx, a, EventIn{Type: "user.removed", Data: map[string]any{"user_id": targetID, "email": email, "reason": "account deleted"}})
+	})
 }

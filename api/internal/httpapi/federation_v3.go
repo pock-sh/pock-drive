@@ -34,7 +34,7 @@ func (h *Server) enableVaultFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) getVaultFolder(w http.ResponseWriter, r *http.Request) {
-	out, err := h.S.GetVaultFolder(r.Context(), chi.URLParam(r, "id"))
+	out, err := h.S.GetVaultFolder(r.Context(), ActorFrom(r.Context()), chi.URLParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -43,7 +43,7 @@ func (h *Server) getVaultFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) listVaultFolders(w http.ResponseWriter, r *http.Request) {
-	items, err := h.S.ListVaultFolders(r.Context())
+	items, err := h.S.ListVaultFolders(r.Context(), ActorFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -60,7 +60,7 @@ func (h *Server) deleteVaultFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
-	opts, err := h.S.BeginPasskeyRegister(r.Context(), ActorFrom(r.Context()), r.Host)
+	opts, err := h.S.BeginPasskeyRegister(r.Context(), ActorFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -83,7 +83,7 @@ func (h *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) passkeyLoginBegin(w http.ResponseWriter, r *http.Request) {
-	opts, err := h.S.BeginPasskeyLogin(r.Context(), r.Host)
+	opts, err := h.S.BeginPasskeyLogin(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -97,19 +97,31 @@ func (h *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, &core.Error{Code: core.ErrInvalid, Msg: "invalid json"})
 		return
 	}
-	u, tok, err := h.S.FinishPasskeyLogin(r.Context(), in)
+	u, err := h.S.FinishPasskeyLogin(r.Context(), in)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if sid, err := h.S.CreateSession(r.Context(), core.Actor{User: u, Channel: "web", IP: clientIP(r), Agent: r.UserAgent()}, u, h.Cfg.SessionLifetime); err == nil {
-		h.setSession(w, sid)
+	// The same as a password sign-in: a session for the browser and a
+	// sign-in token for the desktop app, both with the session lifetime.
+	sid, err := h.S.CreateSession(r.Context(), core.Actor{User: u, Channel: "web", IP: clientIP(r), Agent: r.UserAgent()}, u, h.Cfg.SessionLifetime)
+	if err != nil {
+		h.fail(w, r, err)
+		return
 	}
+	tok, exp, err := h.S.IssueSignInToken(r.Context(), u, "Passkey sign-in", h.Cfg.SessionLifetime)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.S.TouchLastSeen(r.Context(), u.ID)
+	h.setSession(w, sid)
 	doc, _ := h.S.SignedServerDocument(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":   u,
-		"token":  tok,
-		"server": doc,
+		"user":             u,
+		"token":            tok,
+		"token_expires_at": exp.UTC(),
+		"server":           doc,
 	})
 }
 
@@ -211,7 +223,7 @@ func (h *Server) issueDesktopMountToken(w http.ResponseWriter, r *http.Request) 
 		Label string `json:"label"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
-	tok, davURL, err := h.S.IssueDesktopMountToken(r.Context(), ActorFrom(r.Context()), in.Label)
+	tok, davURL, exp, err := h.S.IssueDesktopMountToken(r.Context(), ActorFrom(r.Context()), in.Label, h.Cfg.SessionLifetime)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -221,9 +233,10 @@ func (h *Server) issueDesktopMountToken(w http.ResponseWriter, r *http.Request) 
 		sftpPort = h.SFTPPortFn()
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"token":     tok,
-		"dav_url":   davURL,
-		"sftp_port": sftpPort,
+		"token":      tok,
+		"dav_url":    davURL,
+		"sftp_port":  sftpPort,
+		"expires_at": exp.UTC(),
 	})
 }
 
@@ -341,7 +354,10 @@ func (h *Server) desktopAuthHandoff(w http.ResponseWriter, r *http.Request) {
 const CB = ` + fmtJSONString(cb) + `;
 const POPUP_ORIGIN = ` + fmtJSONString(popupOrigin) + `;
 const ACTION = ` + fmtJSONString(action) + `;
-const TOK = ` + fmtJSONString(tok) + `;
+// The desktop app passes its token in the fragment, which never reaches the
+// server or its logs; the query parameter is the older form.
+const TOK = new URLSearchParams(location.hash.slice(1)).get('token') || ` + fmtJSONString(tok) + `;
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 const stEl = document.getElementById('status');
 const actEl = document.getElementById('actions');
 function setSt(msg, isErr) { stEl.textContent = msg; stEl.className = 'status' + (isErr ? ' err' : ''); }
@@ -387,16 +403,14 @@ async function doPasskeyRegister(){
     const cred = await navigator.credentials.create({publicKey:{
       challenge:b64uDec(opts.challenge), rp:opts.rp,
       user:{id:b64uDec(opts.user.id), name:opts.user.name, displayName:opts.user.displayName},
-      pubKeyCredParams:opts.pubKeyCredParams, timeout:120000, authenticatorSelection:opts.authenticatorSelection
+      pubKeyCredParams:opts.pubKeyCredParams, timeout:120000, authenticatorSelection:opts.authenticatorSelection,
+      attestation:opts.attestation||'none'
     }});
-    const spki = cred.response.getPublicKey();
-    const alg = cred.response.getPublicKeyAlgorithm ? cred.response.getPublicKeyAlgorithm() : -7;
     const rec = await postJSON('/api/v1/auth/passkeys/register/finish', {
       label:'Mac Touch ID / Desktop Passkey',
       cred_id_b64:b64uEnc(cred.rawId),
       client_data_b64:b64uEnc(cred.response.clientDataJSON),
-      pubkey_alg:alg,
-      pubkey_spki_b64:b64uEnc(spki),
+      attestation_object_b64:b64uEnc(cred.response.attestationObject),
     }, TOK);
     finishToDesktop({ok:'1', action:'passkey_register', id:rec.id});
   }catch(e){ setSt('Register error: '+e.message, true); }

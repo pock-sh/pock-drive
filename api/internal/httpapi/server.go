@@ -64,6 +64,7 @@ type Server struct {
 	UploadCheckPerMin int
 
 	limiter  *limiter
+	signIns  signInThrottle // failed password attempts (signin_throttle.go)
 
 	// dbRoutes: the database routes, recorded as they are registered
 	// (dbRoute, databases.go); TestDatabaseRoutesHeld reads it.
