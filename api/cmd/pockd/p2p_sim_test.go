@@ -3,7 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	crand "crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -504,4 +510,160 @@ func TestP2PSimPreTransferDestinationPrompt(t *testing.T) {
 			t.Fatalf("expected errTransferDeclined on send, got %v", sErr)
 		}
 	})
+}
+
+// TestP2PSimEncryptedRangeStream verifies browser-compatible P-256 AES-256-GCM
+// on-demand encrypted byte-range streaming (simulating <video> seeking to the
+// end-of-file moov atom, middle, and start without downloading the full file).
+func TestP2PSimEncryptedRangeStream(t *testing.T) {
+	prevQuiet := globalQuiet
+	globalQuiet = true
+	defer func() { globalQuiet = prevQuiet }()
+
+	tmp := t.TempDir()
+	const fileLen = 400 * 1024
+	srcPath, _ := writeSeededRandomFile(t, tmp, "demo.mp4", 1234, fileLen)
+	fullBytes, err := os.ReadFile(srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := newSimFaultyRelay(1234, nil, false)
+	defer relay.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	code := "412-video-stream"
+	go func() {
+		_ = runSend(ctx, p2pSendOpts{
+			FilePath:  srcPath,
+			Code:      code,
+			Relay:     relay.srv.URL,
+			NoLAN:     true,
+			Preview:   true,
+			KeepOpen:  true,
+			ChunkSize: 64 * 1024,
+			RetryBase: 30 * time.Millisecond,
+		})
+	}()
+
+	roomID := deriveDropRoomID(code)
+	authKey := deriveDropAuthKey(code)
+	wsURL := relayWSURL(relay.srv.URL, roomID, "receiver")
+	var ws *websocket.Conn
+	for i := 0; i < 40; i++ {
+		c, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
+		if err == nil {
+			ws = c
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if ws == nil {
+		t.Fatal("could not connect simulated browser viewer to relay")
+	}
+	defer ws.Close()
+	_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"hello_req"}`))
+
+	var hello p2pHelloMsg
+	for {
+		mt, raw, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatalf("read hello failed: %v", err)
+		}
+		if mt != websocket.TextMessage {
+			continue
+		}
+		var probe struct{ Type string `json:"type"` }
+		if json.Unmarshal(raw, &probe) == nil && probe.Type == "hello" {
+			if err := json.Unmarshal(raw, &hello); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if !hello.Preview || !hello.SupportsRange || hello.MimeType != "video/mp4" {
+		t.Fatalf("unexpected preview hello: %+v", hello)
+	}
+
+	// Browser P-256 ECDH handshake in mode="stream"
+	sk, _ := ecdh.P256().GenerateKey(crand.Reader)
+	peerBytes, _ := base64.StdEncoding.DecodeString(hello.P256Pub)
+	peerPub, err := ecdh.P256().NewPublicKey(peerBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := sk.ECDH(peerPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := deriveP256SessionKey(ss, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, _ := aes.NewCipher(key)
+	aead, _ := cipher.NewGCM(blk)
+	myPubB64 := base64.StdEncoding.EncodeToString(sk.PublicKey().Bytes())
+	acc, _ := json.Marshal(p2pAcceptMsg{
+		Type:    "accept",
+		Mode:    "stream",
+		Cipher:  "p256-aesgcm",
+		P256Pub: myPubB64,
+		AuthMAC: computeAuthMAC(authKey, "receiver", myPubB64),
+	})
+	if err := ws.WriteMessage(websocket.TextMessage, acc); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for stream_ready
+	for {
+		mt, raw, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mt == websocket.TextMessage && strings.Contains(string(raw), "stream_ready") {
+			break
+		}
+	}
+
+	// Simulate <video> seeks: tail (moov atom), middle, and start!
+	seeks := [][2]int64{
+		{fileLen - 16384, fileLen - 1},
+		{150000, 260000},
+		{0, 8191},
+	}
+	for i, rg := range seeks {
+		reqID := uint64(i + 1)
+		reqBytes, _ := json.Marshal(map[string]any{"type": "range", "id": reqID, "start": rg[0], "end": rg[1]})
+		if err := ws.WriteMessage(websocket.TextMessage, reqBytes); err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		for {
+			mt, frame, err := ws.ReadMessage()
+			if err != nil {
+				t.Fatalf("range %d read failed: %v", reqID, err)
+			}
+			if mt != websocket.BinaryMessage || len(frame) == 0 {
+				continue
+			}
+			if frame[0] == 0x04 {
+				if binary.BigEndian.Uint64(frame[1:9]) != reqID {
+					t.Fatalf("wrong range EOF id")
+				}
+				break
+			}
+			kind, cid, _, plain, err := openEncryptedChunkFrame(aead, frame)
+			if err != nil || kind != 0x01 || cid != reqID {
+				t.Fatalf("range chunk open failed: kind=%d cid=%d err=%v", kind, cid, err)
+			}
+			got.Write(plain)
+		}
+		want := fullBytes[rg[0] : rg[1]+1]
+		if !bytes.Equal(got.Bytes(), want) {
+			t.Fatalf("range %d [%d..%d] mismatch: got %d bytes want %d bytes", reqID, rg[0], rg[1], got.Len(), len(want))
+		}
+	}
+	_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"done"}`))
+	cancel()
 }

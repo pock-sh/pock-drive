@@ -136,12 +136,20 @@ export default {
       return new Response(res.body, { status: 200, headers: h });
     }
 
-    // Ensure Service Worker is never stale-cached
+    // Ensure Service Workers are never stale-cached
     if (path === "/app-sw.js") {
       const swRes = await env.ASSETS.fetch(request);
       const h = new Headers(swRes.headers);
       h.set("Cache-Control", "no-cache");
       h.set("Service-Worker-Allowed", "/");
+      return new Response(swRes.body, { status: swRes.status, headers: h });
+    }
+    if (path === "/drop-sw.js") {
+      const swRes = await env.ASSETS.fetch(request);
+      const h = new Headers(swRes.headers);
+      h.set("Content-Type", "application/javascript; charset=utf-8");
+      h.set("Cache-Control", "no-cache");
+      h.set("Service-Worker-Allowed", "/drop/");
       return new Response(swRes.body, { status: swRes.status, headers: h });
     }
 

@@ -21,6 +21,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -154,22 +155,26 @@ func collectLANAddrs(port int) []string {
 }
 
 type p2pHelloMsg struct {
-	Type       string   `json:"type"`
-	FileName   string   `json:"file_name"`
-	FileSize   int64    `json:"file_size"` // -1 for streaming (folder tar.gz or stdin)
-	FileSHA256 string   `json:"file_sha256,omitempty"`
-	IsArchive  bool     `json:"is_archive,omitempty"`
-	Streaming  bool     `json:"streaming,omitempty"`
-	KeepOpen   bool     `json:"keep_open,omitempty"`
-	MLKEMEncap string   `json:"mlkem_ek,omitempty"`
-	X25519Pub  string   `json:"x25519_pub,omitempty"`
-	P256Pub    string   `json:"p256_pub,omitempty"`
-	LANAddrs   []string `json:"lan_addrs,omitempty"`
-	AuthMAC    string   `json:"auth_mac"`
+	Type          string   `json:"type"`
+	FileName      string   `json:"file_name"`
+	FileSize      int64    `json:"file_size"` // -1 for streaming (folder tar.gz or stdin)
+	FileSHA256    string   `json:"file_sha256,omitempty"`
+	MimeType      string   `json:"mime_type,omitempty"`
+	IsArchive     bool     `json:"is_archive,omitempty"`
+	Streaming     bool     `json:"streaming,omitempty"`
+	Preview       bool     `json:"preview,omitempty"`
+	SupportsRange bool     `json:"supports_range,omitempty"`
+	KeepOpen      bool     `json:"keep_open,omitempty"`
+	MLKEMEncap    string   `json:"mlkem_ek,omitempty"`
+	X25519Pub     string   `json:"x25519_pub,omitempty"`
+	P256Pub       string   `json:"p256_pub,omitempty"`
+	LANAddrs      []string `json:"lan_addrs,omitempty"`
+	AuthMAC       string   `json:"auth_mac"`
 }
 
 type p2pAcceptMsg struct {
 	Type               string `json:"type"`
+	Mode               string `json:"mode,omitempty"`   // "" (download) or "stream" (on-demand E2EE byte-range streaming)
 	Cipher             string `json:"cipher,omitempty"` // "xwing-xchacha20" (CLI) or "p256-aesgcm" (browser)
 	MLKEMCT            string `json:"mlkem_ct,omitempty"`
 	X25519Pub          string `json:"x25519_pub,omitempty"`
@@ -184,6 +189,14 @@ type p2pAcceptMsg struct {
 // 0x01 Data:       [0x01][8B chunkIdx][8B offset][nonce][ciphertext+tag]
 // 0x02 EOF:        [0x02][optional 32B final SHA-256]
 // 0x03 ResumeAck:  [0x03][8B acceptedOffset] (sent when receiver requested resume_offset > 0; 0 means prefix diff reset!)
+// 0x04 RangeEOF:   [0x04][8B reqID] (end of an on-demand encrypted byte range in mode=="stream")
+
+func makeRangeEOFFrame(reqID uint64) []byte {
+	var f [9]byte
+	f[0] = 0x04
+	binary.BigEndian.PutUint64(f[1:9], reqID)
+	return f[:]
+}
 
 func makeResumeAckFrame(acceptedOffset int64) []byte {
 	var f [9]byte
@@ -482,6 +495,7 @@ type p2pSendOpts struct {
 	LANOnly     bool
 	ShowQR      bool
 	KeepOpen    bool
+	Preview     bool
 	MaxRetries  int           // 0 => default (60 retries over ~5m)
 	RetryBase   time.Duration // 0 => default 400ms
 	ChunkSize   int           // 0 => default p2pChunkSize
@@ -567,6 +581,9 @@ func cmdSend(ctx context.Context, args []string) error {
 			opts.ShowQR = false
 		case "--keep-open", "-k":
 			opts.KeepOpen = true
+		case "--preview", "-p":
+			opts.Preview = true
+			opts.KeepOpen = true
 		default:
 			if (!strings.HasPrefix(args[i], "-") || args[i] == "-") && opts.FilePath == "" {
 				opts.FilePath = args[i]
@@ -574,7 +591,7 @@ func cmdSend(ctx context.Context, args []string) error {
 		}
 	}
 	if opts.FilePath == "" {
-		return fmt.Errorf("usage: pockd send [--code word] [--keep-open] [--lan|--no-lan] [--relay url] [--name file] [--bwlimit 20MB] [--no-qr] <file|dir|->")
+		return fmt.Errorf("usage: pockd send [--preview] [--code word] [--keep-open] [--lan|--no-lan] [--relay url] [--name file] [--bwlimit 20MB] [--no-qr] <file|dir|->")
 	}
 	return runSend(ctx, opts)
 }
@@ -637,12 +654,16 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 	roomID := deriveDropRoomID(opts.Code)
 	authKey := deriveDropAuthKey(opts.Code)
 	dropBrowserURL := strings.TrimRight(opts.Relay, "/") + "/drop/" + opts.Code
+	if opts.Preview {
+		dropBrowserURL += "?preview=1"
+	}
 	dropPockdURI := "pockd://drop/" + opts.Code
 	if opts.LANOnly {
 		dropPockdURI += "?lan=1"
 	} else if opts.Relay != defaultDropRelay {
 		dropPockdURI += "?relay=" + url.QueryEscape(opts.Relay)
 	}
+	mimeType := detectDropMime(fileName)
 	sizeLabel := "streaming"
 	if fileSize >= 0 {
 		sizeLabel = humanSize(fileSize)
@@ -650,13 +671,15 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 
 	if globalJSON {
 		_ = printJSON(map[string]any{
-			"event": "waiting", "code": opts.Code, "file": fileName,
+			"event": "waiting", "code": opts.Code, "file": fileName, "mime_type": mimeType,
 			"size": fileSize, "browser_url": dropBrowserURL, "uri": dropPockdURI,
-			"lan_only": opts.LANOnly, "keep_open": opts.KeepOpen,
+			"lan_only": opts.LANOnly, "keep_open": opts.KeepOpen, "preview": opts.Preview,
 		})
 	} else {
 		keepTag := ""
-		if opts.KeepOpen {
+		if opts.Preview {
+			keepTag = "  " + cCyan("[stream-preview]")
+		} else if opts.KeepOpen {
 			keepTag = "  " + cYellow("[keep-open]")
 		}
 		fmt.Printf("\n  %s Ready to send %s (%s)%s\n", cGreen("●"), cBold(fileName), sizeLabel, keepTag)
@@ -743,18 +766,21 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 		p256B64 := base64.StdEncoding.EncodeToString(pkP256Bytes)
 
 		hello := p2pHelloMsg{
-			Type:       "hello",
-			FileName:   fileName,
-			FileSize:   fileSize,
-			FileSHA256: sumHex,
-			IsArchive:  isDir,
-			Streaming:  isDir || isStdin,
-			KeepOpen:   opts.KeepOpen,
-			MLKEMEncap: ekB64,
-			X25519Pub:  pkB64,
-			P256Pub:    p256B64,
-			LANAddrs:   lanAddrs,
-			AuthMAC:    computeAuthMAC(authKey, "sender", ekB64+":"+pkB64+":"+p256B64+":"+sumHex),
+			Type:          "hello",
+			FileName:      fileName,
+			FileSize:      fileSize,
+			FileSHA256:    sumHex,
+			MimeType:      mimeType,
+			IsArchive:     isDir,
+			Streaming:     isDir || isStdin,
+			Preview:       opts.Preview,
+			SupportsRange: !isDir && !isStdin && fileSize > 0,
+			KeepOpen:      opts.KeepOpen,
+			MLKEMEncap:    ekB64,
+			X25519Pub:     pkB64,
+			P256Pub:       p256B64,
+			LANAddrs:      lanAddrs,
+			AuthMAC:       computeAuthMAC(authKey, "sender", ekB64+":"+pkB64+":"+p256B64+":"+sumHex),
 		}
 		helloBytes, _ := json.Marshal(hello)
 
@@ -985,6 +1011,26 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 			} else {
 				transportBadge = "⚡ Direct LAN TCP · " + cryptoLabel
 			}
+		}
+
+		// On-demand E2EE Byte-Range streaming mode (browser <video>/<audio>/PDF live preview!)
+		if accept.Mode == "stream" && !isStdin && !isDir && fileSize > 0 && ws != nil {
+			if !globalQuiet && !globalJSON {
+				fmt.Printf("  %s Streaming encrypted byte-ranges for %s (%s) · %s\n", cCyan("▶"), cBold(fileName), humanSize(fileSize), cDim(transportBadge))
+			}
+			doneByPeer, streamErr := serveEncryptedRangeStream(ctx, ws, sendWS, aead, opts.FilePath, fileSize, chunkSize, opts.BWLimit)
+			cleanupAttempt()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if doneByPeer && !opts.KeepOpen {
+				return nil
+			}
+			if streamErr != nil && !globalQuiet && !globalJSON {
+				fmt.Printf("  %s Stream session ended (%v) — waiting for next viewer...\n", cDim("↻"), streamErr)
+			}
+			attempts = 0
+			continue
 		}
 
 		// Verify receiver's resume prefix hash so peers resolve any diff cleanly!
@@ -1845,6 +1891,170 @@ func runReceive(ctx context.Context, opts p2pReceiveOpts) error {
 			fmt.Printf("  %s Saved %s (%s) · SHA-256 verified · %s\n", cGreen("✓"), cBold(finalDest), humanSize(received), cDim(transportBadge))
 		}
 		return nil
+	}
+}
+
+func detectDropMime(name string) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".ogv":
+		return "video/ogg"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a":
+		return "audio/mp4"
+	case ".wav":
+		return "audio/wav"
+	case ".ogg":
+		return "audio/ogg"
+	case ".flac":
+		return "audio/flac"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	case ".svg":
+		return "image/svg+xml"
+	case ".avif":
+		return "image/avif"
+	case ".pdf":
+		return "application/pdf"
+	case ".json":
+		return "application/json"
+	case ".md":
+		return "text/markdown; charset=utf-8"
+	case ".txt", ".log", ".csv":
+		return "text/plain; charset=utf-8"
+	case ".gz":
+		if strings.HasSuffix(strings.ToLower(name), ".tar.gz") {
+			return "application/gzip"
+		}
+	}
+	if m := mime.TypeByExtension(ext); m != "" {
+		return m
+	}
+	return "application/octet-stream"
+}
+
+// serveEncryptedRangeStream answers on-demand encrypted byte-range requests over an
+// established E2EE WebSocket so browsers can seek and stream large videos/audio/PDFs
+// without downloading the entire file first.
+func serveEncryptedRangeStream(
+	ctx context.Context,
+	ws *websocket.Conn,
+	sendWS func(int, []byte) error,
+	aead cipher.AEAD,
+	filePath string,
+	fileSize int64,
+	chunkSize int,
+	bwLimit int64,
+) (doneByPeer bool, err error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+
+	readyMsg, _ := json.Marshal(map[string]any{
+		"type":      "stream_ready",
+		"file_size": fileSize,
+	})
+	if err := sendWS(websocket.TextMessage, readyMsg); err != nil {
+		return false, err
+	}
+
+	rl := newRateLimiter(bwLimit)
+	if chunkSize <= 0 {
+		chunkSize = p2pChunkSize
+	}
+	buf := make([]byte, chunkSize)
+
+	for {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Minute))
+		mt, raw, rerr := ws.ReadMessage()
+		if rerr != nil {
+			return false, rerr
+		}
+		if mt != websocket.TextMessage {
+			continue
+		}
+		var req struct {
+			Type  string `json:"type"`
+			ID    uint64 `json:"id"`
+			Start int64  `json:"start"`
+			End   int64  `json:"end"`
+		}
+		if json.Unmarshal(raw, &req) != nil {
+			continue
+		}
+		switch req.Type {
+		case "done":
+			return true, nil
+		case "peer_disconnected", "hello_req", "peer_joined":
+			return false, nil
+		case "range":
+			start := req.Start
+			end := req.End
+			if start < 0 {
+				start = 0
+			}
+			if start >= fileSize {
+				_ = sendWS(websocket.BinaryMessage, makeRangeEOFFrame(req.ID))
+				continue
+			}
+			if end < start || end >= fileSize {
+				end = fileSize - 1
+			}
+			// Cap any single range burst to 8 MB so video seeks stay responsive
+			if end-start+1 > 8<<20 {
+				end = start + (8 << 20) - 1
+			}
+			cur := start
+			for cur <= end {
+				want := int64(chunkSize)
+				if rem := end - cur + 1; rem < want {
+					want = rem
+				}
+				n, nerr := f.ReadAt(buf[:want], cur)
+				if n > 0 {
+					if err := rl.Wait(ctx, n); err != nil {
+						return false, err
+					}
+					frame, ferr := makeEncryptedChunkFrame(aead, req.ID, cur, buf[:n])
+					if ferr != nil {
+						return false, ferr
+					}
+					if err := sendWS(websocket.BinaryMessage, frame); err != nil {
+						return false, err
+					}
+					cur += int64(n)
+				}
+				if nerr == io.EOF {
+					break
+				}
+				if nerr != nil {
+					return false, nerr
+				}
+			}
+			if err := sendWS(websocket.BinaryMessage, makeRangeEOFFrame(req.ID)); err != nil {
+				return false, err
+			}
+		}
 	}
 }
 

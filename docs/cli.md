@@ -263,8 +263,9 @@ pg_dump mydb | gzip | pockd put - /Backups/mydb.sql.gz
 # Ask a folder a question using Drive's semantic & reranked passages engine
 pockd ask /Projects/Spec "What is the minimum clearance?"
 
-# Stream an entire folder (auto tar.gz + auto-extract) or piped stdout over zero-auth P2P
+# Stream an entire folder (auto tar.gz + auto-extract), piped stdout, or live seekable browser video preview
 pockd send ./project-assets               # prints CLI code + https://drive.pock.sh/drop/<code>
+pockd send --preview ./demo-render.mp4    # prints https://drive.pock.sh/drop/<code>?preview=1 (seekable live stream, zero download!)
 pg_dump mydb | pockd send - --name db.sql
 
 # Offline LAN P2P (zero internet, local UDP discovery + direct TCP X-Wing E2EE)

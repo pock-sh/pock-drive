@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pock Drop — Zero-Auth Encrypted Peer-to-Peer Transfer</title>
+  <title>Pock Drop — Zero-Auth Encrypted P2P Transfer &amp; Live Stream</title>
   <link rel="icon" type="image/svg+xml" href="/assets/pock-drive-logo.svg" />
   <style>
     :root {
@@ -22,13 +22,17 @@
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; min-height: 100vh; background: radial-gradient(circle at 50% -10%, rgba(52,211,153,0.12), transparent 55%), var(--bg);
-      color: var(--fg); font-family: var(--sans); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px;
+      margin: 0; min-height: 100vh;
+      background: radial-gradient(circle at 50% -10%, rgba(52,211,153,0.12), transparent 55%), var(--bg);
+      color: var(--fg); font-family: var(--sans);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px;
     }
     .card {
-      width: 100%; max-width: 530px; background: var(--surface); border: 1px solid var(--border);
+      width: 100%; max-width: 540px; background: var(--surface); border: 1px solid var(--border);
       border-radius: 18px; padding: 28px; box-shadow: 0 24px 70px rgba(0,0,0,0.55);
+      transition: max-width 0.25s ease;
     }
+    .card.wide { max-width: 960px; }
     .brand { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
     .brand-left { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 1rem; color: var(--fg); text-decoration: none; }
     .brand-left img { width: 24px; height: 24px; }
@@ -49,20 +53,61 @@
       width: 100%; background: var(--accent); color: #051610; border: 0; border-radius: 10px; padding: 13px;
       font-weight: 700; font-size: 0.95rem; cursor: pointer; transition: opacity .15s;
     }
+    .btn.stream { background: linear-gradient(90deg, var(--accent), var(--cyan)); color: #041311; }
     .btn.secondary { background: var(--surface-2); color: var(--fg); border: 1px solid var(--border); margin-top: 8px; }
     .btn.danger { background: rgba(248,113,113,0.12); color: #fca5a5; border: 1px solid rgba(248,113,113,0.3); margin-top: 8px; }
+    .btn.sm { width: auto; padding: 8px 13px; font-size: 0.82rem; margin-top: 0; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .preview-box {
       background: var(--bg); border: 1px solid rgba(52,211,153,0.28); border-radius: 12px; padding: 14px; margin-top: 12px;
     }
     .preview-name { font-weight: 700; font-size: 0.98rem; word-break: break-all; margin-bottom: 4px; }
     .preview-meta { font-family: var(--mono); font-size: 0.78rem; color: var(--fg-2); margin-bottom: 12px; }
+
+    /* Live Streaming Preview Stage */
+    .stage {
+      display: none; margin-top: 16px; background: var(--bg); border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden;
+    }
+    .stage-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    }
+    .stage-title { font-family: var(--mono); font-size: 0.82rem; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+    .stage-actions { display: flex; align-items: center; gap: 8px; }
+    .stage-body { padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .stage-body video { width: 100%; max-height: 70vh; border-radius: 10px; background: #000; outline: none; }
+    .stage-body audio { width: 100%; margin: 14px 0; }
+    .stage-body img.hero-img { max-width: 100%; max-height: 72vh; border-radius: 10px; cursor: zoom-in; object-fit: contain; }
+    .stage-body iframe.pdf-frame { width: 100%; height: 70vh; border: 0; border-radius: 10px; background: #fff; }
+    .stage-body pre.code-view {
+      width: 100%; max-height: 62vh; overflow: auto; margin: 0; padding: 14px;
+      background: #090b0f; border: 1px solid var(--border); border-radius: 10px;
+      font-family: var(--mono); font-size: 0.8rem; line-height: 1.5; color: #e5e7eb; white-space: pre-wrap; word-break: break-word;
+    }
+    .gallery-grid {
+      width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px;
+    }
+    .gallery-tile {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+      cursor: pointer; transition: border-color .15s, transform .15s;
+    }
+    .gallery-tile:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .gallery-tile img { width: 100%; height: 150px; object-fit: cover; display: block; background: #050608; }
+    .gallery-cap { padding: 7px 9px; font-family: var(--mono); font-size: 0.72rem; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 999;
+      display: none; flex-direction: column; align-items: center; justify-content: center; padding: 24px; cursor: zoom-out;
+    }
+    .lightbox img { max-width: 94vw; max-height: 86vh; border-radius: 10px; object-fit: contain; box-shadow: 0 20px 60px rgba(0,0,0,0.7); }
+    .lightbox-cap { margin-top: 10px; font-family: var(--mono); font-size: 0.82rem; color: var(--fg-2); }
+
     .dropzone {
       border: 1.5px dashed rgba(255,255,255,0.18); border-radius: 12px; padding: 30px 18px; text-align: center;
       cursor: pointer; color: var(--fg-2); background: rgba(255,255,255,0.015); margin-bottom: 12px; transition: border-color .15s;
     }
     .dropzone:hover, .dropzone.drag { border-color: var(--accent); color: var(--fg); }
-    .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--fg-2); margin-bottom: 12px; cursor: pointer; }
+    .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--fg-2); margin-bottom: 10px; cursor: pointer; }
     .codebox {
       background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
       font-family: var(--mono); font-size: 0.85rem; margin-top: 12px; word-break: break-all;
@@ -80,16 +125,16 @@
   </style>
 </head>
 <body>
-  <div class="card">
+  <div id="card" class="card">
     <div class="brand">
       <a class="brand-left" href="/"><img src="/assets/pock-drive-logo.svg" alt="Pock Drive" /><span>Pock Drop</span></a>
-      <span class="badge">E2EE · Durable Resume</span>
+      <span class="badge">E2EE · Live Stream &amp; Resume</span>
     </div>
     <h1>Zero-auth encrypted transfer</h1>
-    <p class="sub">Stream multi-gigabyte files directly between <code>pockd</code> terminals and browsers. Automatically reconnects and resumes across network drops or IP switches.</p>
+    <p class="sub">Stream videos, galleries, or multi-gigabyte files directly between <code>pockd</code> terminals and browsers—with live seekable P2P preview and automatic reconnect.</p>
 
     <div class="tabs">
-      <button id="tab-rx" class="active" type="button">Receive</button>
+      <button id="tab-rx" class="active" type="button">Receive / Stream</button>
       <button id="tab-tx" type="button">Send</button>
     </div>
 
@@ -100,19 +145,36 @@
       <div id="rx-confirm" class="preview-box" style="display:none;">
         <div class="preview-name" id="rx-file-name"></div>
         <div class="preview-meta" id="rx-file-meta"></div>
+        <button id="rx-preview-btn" class="btn stream" type="button" style="display:none;margin-bottom:8px;">▶ Stream Preview in Browser (No Download)</button>
         <button id="rx-disk-btn" class="btn" type="button" style="display:none;">Choose Save Location &amp; Stream to Disk</button>
         <button id="rx-ram-btn" class="btn secondary" type="button">Save to Browser Downloads</button>
         <button id="rx-decline-btn" class="btn danger" type="button">Decline</button>
       </div>
+
+      <div id="preview-stage" class="stage">
+        <div class="stage-bar">
+          <span id="stage-title" class="stage-title"></span>
+          <div class="stage-actions">
+            <button id="stage-save-btn" class="btn secondary sm" type="button">Save Copy</button>
+            <button id="stage-close-btn" class="btn danger sm" type="button">Close</button>
+          </div>
+        </div>
+        <div id="stage-body" class="stage-body"></div>
+      </div>
+
       <div class="hint" id="stream-hint"></div>
     </div>
 
     <div id="pane-tx" style="display:none;">
       <label class="toggle-row">
-        <input id="keep-open-chk" type="checkbox" />
-        <span>Keep room open after transfer (multiple receivers / retries)</span>
+        <input id="preview-chk" type="checkbox" checked />
+        <span>Enable instant browser preview link (<code>?preview=1</code> · live seekable video &amp; media)</span>
       </label>
-      <div id="dropzone" class="dropzone">Click or drop a file here to send<br /><span style="font-size:0.78rem;color:var(--fg-3)">Streams in 256 KB slices — works with <code>pockd receive</code> or any browser</span></div>
+      <label class="toggle-row">
+        <input id="keep-open-chk" type="checkbox" checked />
+        <span>Keep room open after transfer (multiple viewers / seeks / retries)</span>
+      </label>
+      <div id="dropzone" class="dropzone">Click or drop a file here to stream or send<br /><span style="font-size:0.78rem;color:var(--fg-3)">Streams in 256 KB E2EE slices — works with <code>pockd receive</code> or live browser preview</span></div>
       <input id="file-in" type="file" style="display:none;" />
       <div id="tx-info" style="display:none;" class="codebox"></div>
     </div>
@@ -125,13 +187,30 @@
     <div class="foot">Powered by <a href="/">Pock Drive</a> · <a href="https://github.com/pock-sh/pock-drive/blob/main/docs/cli.md">pockd CLI docs</a></div>
   </div>
 
+  <div id="lightbox" class="lightbox">
+    <img id="lightbox-img" alt="" />
+    <div id="lightbox-cap" class="lightbox-cap"></div>
+  </div>
+
   <script>
     const enc = new TextEncoder();
+    const dec = new TextDecoder();
     const WORDS = ['amber','atlas','aurora','basalt','birch','cedar','cipher','cobalt','comet','coral','delta','echo','ember','falcon','fjord','frost','glacier','harbor','indigo','jasper','kestrel','lagoon','lunar','maple','meadow','nebula','nordic','obsidian','onyx','opal','orbit','polar','prism','quartz','raven','reef','ridge','sierra','silver','solar','spark','summit','swift','terra','topaz','tundra','velvet','violet','willow','zephyr'];
     const supportsDiskStream = typeof window.showSaveFilePicker === 'function';
     document.getElementById('stream-hint').textContent = supportsDiskStream
-      ? '✓ You will choose where to save before transfer starts (direct-to-disk streaming, 10GB+ safe).'
-      : '✓ You will confirm file name & size before download starts (use pockd receive for 10GB+ disk streaming).';
+      ? '✓ Preview videos, images & archives inline without downloading—or stream 10GB+ files straight to disk.'
+      : '✓ Preview videos, images & archives inline without downloading—or save directly to browser downloads.';
+
+    const cardEl = document.getElementById('card');
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lightbox-img');
+    const lbCap = document.getElementById('lightbox-cap');
+    lb.onclick = () => { lb.style.display = 'none'; };
+    function openLightbox(url, caption) {
+      lbImg.src = url;
+      lbCap.textContent = caption || '';
+      lb.style.display = 'flex';
+    }
 
     function b64e(buf) {
       let s = ''; const u = new Uint8Array(buf);
@@ -152,6 +231,45 @@
       if (n < 1<<30) return (n/(1<<20)).toFixed(1) + ' MB';
       return (n/(1<<30)).toFixed(2) + ' GB';
     }
+    function classifyPreview(name, mimeType, isArchive) {
+      const low = (name || '').toLowerCase();
+      const mt = (mimeType || '').toLowerCase();
+      if (isArchive || low.endsWith('.tar.gz') || low.endsWith('.tgz')) {
+        return { kind: 'tar-gz', mime: 'application/gzip', label: 'Archive Gallery' };
+      }
+      if (mt.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|ogv)$/.test(low)) {
+        let m = mt.startsWith('video/') ? mt : 'video/mp4';
+        if (low.endsWith('.webm')) m = 'video/webm';
+        else if (low.endsWith('.mov')) m = 'video/mp4'; // Chrome/Safari play H.264/HEVC MOV cleanly via video/mp4
+        else if (low.endsWith('.ogv')) m = 'video/ogg';
+        return { kind: 'video', mime: m, label: 'Video Stream' };
+      }
+      if (mt.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac)$/.test(low)) {
+        let m = mt.startsWith('audio/') ? mt : 'audio/mpeg';
+        if (low.endsWith('.wav')) m = 'audio/wav';
+        else if (low.endsWith('.m4a')) m = 'audio/mp4';
+        else if (low.endsWith('.ogg')) m = 'audio/ogg';
+        else if (low.endsWith('.flac')) m = 'audio/flac';
+        return { kind: 'audio', mime: m, label: 'Audio Stream' };
+      }
+      if (mt.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/.test(low)) {
+        let m = mt.startsWith('image/') ? mt : 'image/png';
+        if (/\.jpe?g$/.test(low)) m = 'image/jpeg';
+        else if (low.endsWith('.webp')) m = 'image/webp';
+        else if (low.endsWith('.gif')) m = 'image/gif';
+        else if (low.endsWith('.svg')) m = 'image/svg+xml';
+        else if (low.endsWith('.avif')) m = 'image/avif';
+        return { kind: 'image', mime: m, label: 'Image Preview' };
+      }
+      if (mt === 'application/pdf' || low.endsWith('.pdf')) {
+        return { kind: 'pdf', mime: 'application/pdf', label: 'PDF Preview' };
+      }
+      if (mt.startsWith('text/') || mt === 'application/json' || /\.(txt|md|json|ya?ml|log|csv|tsv|xml|html|css|js|ts|go|rs|py|sh|toml|ini|diff|patch)$/.test(low)) {
+        return { kind: 'text', mime: 'text/plain; charset=utf-8', label: 'Text Preview' };
+      }
+      return null;
+    }
+
     async function deriveRoom(code) {
       const h = await crypto.subtle.digest('SHA-256', enc.encode('pock-drop-room-v1:' + code.trim().toLowerCase()));
       return hex(h).slice(0, 32);
@@ -174,6 +292,71 @@
       );
     }
 
+    // Register /drop-sw.js so <video>/<audio>/PDF can issue native HTTP 206 Range requests
+    // directly over our E2EE P2P WebSocket without downloading the file!
+    async function ensureDropSW() {
+      if (!('serviceWorker' in navigator)) return null;
+      try {
+        const reg = await navigator.serviceWorker.register('/drop-sw.js', { scope: '/drop/' });
+        const sw = reg.active || reg.waiting || reg.installing;
+        if (sw && sw.state !== 'activated') {
+          await new Promise((resolve) => {
+            const onChange = () => {
+              if (sw.state === 'activated' || sw.state === 'redundant') {
+                sw.removeEventListener('statechange', onChange);
+                resolve();
+              }
+            };
+            sw.addEventListener('statechange', onChange);
+            setTimeout(resolve, 2500);
+          });
+        }
+        if (!navigator.serviceWorker.controller) {
+          await new Promise((resolve) => {
+            const onCtrl = () => {
+              navigator.serviceWorker.removeEventListener('controllerchange', onCtrl);
+              resolve();
+            };
+            navigator.serviceWorker.addEventListener('controllerchange', onCtrl);
+            setTimeout(resolve, 1500);
+          });
+        }
+        return navigator.serviceWorker.controller || reg.active || null;
+      } catch {
+        return null;
+      }
+    }
+
+    // Minimal zero-dependency POSIX tar extractor (after native browser gzip DecompressionStream)
+    async function extractTarGzEntries(gzBlob) {
+      if (typeof DecompressionStream !== 'function') return [];
+      const decompressed = gzBlob.stream().pipeThrough(new DecompressionStream('gzip'));
+      const buf = new Uint8Array(await new Response(decompressed).arrayBuffer());
+      const entries = [];
+      let off = 0;
+      while (off + 512 <= buf.length) {
+        const hdr = buf.subarray(off, off + 512);
+        let allZero = true;
+        for (let i = 0; i < 512; i++) { if (hdr[i] !== 0) { allZero = false; break; } }
+        if (allZero) break;
+        const name = dec.decode(hdr.subarray(0, 100)).replace(/\0.*$/, '');
+        const prefix = dec.decode(hdr.subarray(345, 500)).replace(/\0.*$/, '');
+        const fullName = prefix ? (prefix + '/' + name) : name;
+        const sizeOct = dec.decode(hdr.subarray(124, 136)).replace(/\0.*$/, '').trim();
+        const size = parseInt(sizeOct, 8) || 0;
+        const typeFlag = hdr[156];
+        off += 512;
+        if ((typeFlag === 0 || typeFlag === 48) && size > 0 && off + size <= buf.length) {
+          const base = fullName.split('/').pop() || fullName;
+          if (!base.startsWith('._') && !base.startsWith('.')) {
+            entries.push({ name: fullName, base, bytes: buf.slice(off, off + size) });
+          }
+        }
+        off += Math.ceil(size / 512) * 512;
+      }
+      return entries;
+    }
+
     const progWrap = document.getElementById('prog-wrap');
     const progFill = document.getElementById('prog-fill');
     const statusEl = document.getElementById('status');
@@ -193,19 +376,38 @@
 
     const m = location.pathname.match(/^\/drop\/([^/?#]+)/);
     const codeIn = document.getElementById('code-in');
+    const urlParams = new URLSearchParams(location.search);
+    const autoPreviewFlag = ['1', 'true', 'yes'].includes((urlParams.get('preview') || urlParams.get('stream') || '').toLowerCase());
     if (m && m[1]) codeIn.value = decodeURIComponent(m[1]);
 
-    // RECEIVE: always prompts destination/confirmation BEFORE transfer + auto-reconnects & resumes on drop!
-    document.getElementById('rx-btn').onclick = async () => {
+    // Pre-warm Service Worker in background so range video streaming is instant
+    ensureDropSW();
+
+    let activeCleanup = null;
+
+    // RECEIVE / STREAM PREVIEW
+    async function startReceive(autoPreview) {
+      if (activeCleanup) { activeCleanup(); activeCleanup = null; }
       const code = codeIn.value.trim();
       if (!code) return;
+
       const btn = document.getElementById('rx-btn');
       const confirmBox = document.getElementById('rx-confirm');
+      const previewBtn = document.getElementById('rx-preview-btn');
       const diskBtn = document.getElementById('rx-disk-btn');
       const ramBtn = document.getElementById('rx-ram-btn');
       const declineBtn = document.getElementById('rx-decline-btn');
+      const stageEl = document.getElementById('preview-stage');
+      const stageTitle = document.getElementById('stage-title');
+      const stageBody = document.getElementById('stage-body');
+      const stageSaveBtn = document.getElementById('stage-save-btn');
+      const stageCloseBtn = document.getElementById('stage-close-btn');
+
       btn.disabled = true;
       confirmBox.style.display = 'none';
+      stageEl.style.display = 'none';
+      stageBody.innerHTML = '';
+      cardEl.classList.remove('wide');
 
       const room = await deriveRoom(code);
       const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -215,6 +417,7 @@
       let aesKey = null;
       let hello = null;
       let accepted = false;
+      let mode = 'download'; // 'download' | 'preview-blob' | 'preview-stream'
       let completed = false;
       let cancelled = false;
       let fileWritable = null;
@@ -225,8 +428,232 @@
       let t0 = performance.now();
       let retryAttempt = 0;
       let writeChain = Promise.resolve();
+      let activeStreamId = null;
+      let activeSW = null;
+      let objectURLs = [];
+      let lastBlob = null;
 
-      async function sendAccept(curHello) {
+      // Encrypted byte-range queue state (for mode === 'preview-stream')
+      let rangeQueue = [];
+      let activeRange = null;
+      let rangeBytesStreamed = 0;
+
+      function cleanupPreviewSession() {
+        cancelled = true;
+        if (activeSW && activeStreamId) {
+          try { activeSW.postMessage({ type: 'unregister_stream', streamId: activeStreamId }); } catch {}
+        }
+        for (const u of objectURLs) { try { URL.revokeObjectURL(u); } catch {} }
+        objectURLs = [];
+        try { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: 'done' })); ws.close(); } } catch {}
+        stageEl.style.display = 'none';
+        stageBody.innerHTML = '';
+        cardEl.classList.remove('wide');
+        btn.disabled = false;
+      }
+      activeCleanup = cleanupPreviewSession;
+      stageCloseBtn.onclick = () => {
+        cleanupPreviewSession();
+        setStatus('Preview closed.', '');
+      };
+
+      function triggerBlobDownload(blob, name) {
+        const u = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = u;
+        a.download = name || 'download.bin';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(u), 30000);
+      }
+
+      async function renderBlobPreview(blob, curHello, pInfo) {
+        lastBlob = blob;
+        cardEl.classList.add('wide');
+        stageTitle.textContent = `${curHello.file_name} (${fmtSize(blob.size)})`;
+        stageBody.innerHTML = '';
+        stageEl.style.display = 'block';
+        stageSaveBtn.style.display = '';
+        stageSaveBtn.onclick = () => triggerBlobDownload(blob, curHello.file_name);
+
+        if (pInfo.kind === 'tar-gz') {
+          setStatus('Extracting gallery preview in browser...', '', 98);
+          const entries = await extractTarGzEntries(blob);
+          const imgEntries = entries.filter(e => /\.(png|jpe?g|webp|gif|svg|avif)$/i.test(e.base));
+          if (imgEntries.length > 0) {
+            const grid = document.createElement('div');
+            grid.className = 'gallery-grid';
+            for (const item of imgEntries) {
+              const info = classifyPreview(item.base, '', false);
+              const u = URL.createObjectURL(new Blob([item.bytes], { type: info ? info.mime : 'image/png' }));
+              objectURLs.push(u);
+              const tile = document.createElement('div');
+              tile.className = 'gallery-tile';
+              tile.innerHTML = `<img src="${u}" alt="" /><div class="gallery-cap"></div>`;
+              tile.querySelector('.gallery-cap').textContent = item.base;
+              tile.onclick = () => openLightbox(u, `${item.name} (${fmtSize(item.bytes.byteLength)})`);
+              grid.appendChild(tile);
+            }
+            stageBody.appendChild(grid);
+            setStatus(`✓ Previewing ${imgEntries.length} image(s) from ${curHello.file_name} (${fmtSize(blob.size)}) · zero download`, 'ok', 100);
+          } else {
+            const pre = document.createElement('pre');
+            pre.className = 'code-view';
+            pre.textContent = entries.length
+              ? entries.map(e => `${e.name} (${fmtSize(e.bytes.byteLength)})`).join('\n')
+              : 'Archive unpacked cleanly (no previewable images found — click Save Copy to download).';
+            stageBody.appendChild(pre);
+            setStatus(`✓ Inspected ${curHello.file_name} (${entries.length} files)`, 'ok', 100);
+          }
+          return;
+        }
+
+        const typedBlob = new Blob([blob], { type: pInfo.mime });
+        const url = URL.createObjectURL(typedBlob);
+        objectURLs.push(url);
+
+        if (pInfo.kind === 'video') {
+          const v = document.createElement('video');
+          v.controls = true; v.autoplay = true; v.playsInline = true; v.src = url;
+          stageBody.appendChild(v);
+        } else if (pInfo.kind === 'audio') {
+          const a = document.createElement('audio');
+          a.controls = true; a.autoplay = true; a.src = url;
+          stageBody.appendChild(a);
+        } else if (pInfo.kind === 'image') {
+          const img = document.createElement('img');
+          img.className = 'hero-img'; img.src = url; img.alt = curHello.file_name;
+          img.onclick = () => openLightbox(url, `${curHello.file_name} (${fmtSize(blob.size)})`);
+          stageBody.appendChild(img);
+        } else if (pInfo.kind === 'pdf') {
+          const f = document.createElement('iframe');
+          f.className = 'pdf-frame'; f.src = url;
+          stageBody.appendChild(f);
+        } else if (pInfo.kind === 'text') {
+          const pre = document.createElement('pre');
+          pre.className = 'code-view';
+          pre.textContent = await typedBlob.text();
+          stageBody.appendChild(pre);
+        }
+        setStatus(`✓ Previewing ${curHello.file_name} (${fmtSize(blob.size)}) · SHA-256 verified · zero download`, 'ok', 100);
+      }
+
+      function pumpRangeQueue() {
+        if (activeRange || rangeQueue.length === 0) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        activeRange = rangeQueue.shift();
+        activeRange.parts = [];
+        ws.send(JSON.stringify({
+          type: 'range',
+          id: activeRange.reqId,
+          start: activeRange.start,
+          end: activeRange.end,
+        }));
+      }
+
+      async function mountRangeStreamPlayer(curHello, pInfo) {
+        const sw = await ensureDropSW();
+        if (!sw) return false;
+        activeSW = sw;
+        activeStreamId = `${room.slice(0, 12)}-${Date.now()}`;
+        const mc = new MessageChannel();
+        mc.port1.onmessage = (pe) => {
+          const d = pe.data || {};
+          if (d.type !== 'range_req') return;
+          rangeQueue.push({
+            reqId: d.reqId,
+            start: d.start,
+            end: d.end,
+            reply: (bytes, error) => {
+              if (error) mc.port1.postMessage({ reqId: d.reqId, error });
+              else mc.port1.postMessage({ reqId: d.reqId, bytes: bytes.buffer }, [bytes.buffer]);
+            },
+          });
+          pumpRangeQueue();
+        };
+        mc.port1.start();
+
+        await new Promise((resolve) => {
+          const onMsg = (ev) => {
+            if (ev.data && ev.data.type === 'stream_registered' && ev.data.streamId === activeStreamId) {
+              navigator.serviceWorker.removeEventListener('message', onMsg);
+              resolve();
+            }
+          };
+          navigator.serviceWorker.addEventListener('message', onMsg);
+          sw.postMessage({
+            type: 'register_stream',
+            streamId: activeStreamId,
+            fileName: curHello.file_name,
+            fileSize: curHello.file_size,
+            mimeType: pInfo.mime,
+          }, [mc.port2]);
+          setTimeout(resolve, 1200);
+        });
+
+        const streamURL = `/drop/stream/${encodeURIComponent(activeStreamId)}/${encodeURIComponent(curHello.file_name || 'media')}`;
+        cardEl.classList.add('wide');
+        stageTitle.textContent = `${curHello.file_name} · ${fmtSize(curHello.file_size)} · Live E2EE P2P Stream`;
+        stageBody.innerHTML = '';
+        stageEl.style.display = 'block';
+        stageSaveBtn.style.display = '';
+        stageSaveBtn.textContent = 'Download Full File';
+        stageSaveBtn.onclick = () => {
+          // Switch cleanly to full download mode (opens a fresh download session with the keep-open sender!)
+          cleanupPreviewSession();
+          startReceive(false);
+        };
+
+        if (pInfo.kind === 'video') {
+          const v = document.createElement('video');
+          v.controls = true; v.autoplay = true; v.playsInline = true; v.preload = 'auto';
+          v.src = streamURL;
+          stageBody.appendChild(v);
+        } else if (pInfo.kind === 'audio') {
+          const a = document.createElement('audio');
+          a.controls = true; a.autoplay = true; a.src = streamURL;
+          stageBody.appendChild(a);
+        } else if (pInfo.kind === 'pdf') {
+          const f = document.createElement('iframe');
+          f.className = 'pdf-frame'; f.src = streamURL;
+          stageBody.appendChild(f);
+        } else if (pInfo.kind === 'image') {
+          const img = document.createElement('img');
+          img.className = 'hero-img'; img.src = streamURL; img.alt = curHello.file_name;
+          img.onclick = () => openLightbox(streamURL, `${curHello.file_name} (${fmtSize(curHello.file_size)})`);
+          stageBody.appendChild(img);
+        }
+        setStatus(`▶ Streaming ${curHello.file_name} (${fmtSize(curHello.file_size)}) live over E2EE P2P · scrub/seek enabled`, 'ok', 100);
+        return true;
+      }
+
+      async function beginPreview(curHello) {
+        const pInfo = classifyPreview(curHello.file_name, curHello.mime_type, curHello.is_archive);
+        if (!pInfo) {
+          setStatus('This file type cannot be previewed inline — choose Save instead.', 'warn');
+          return;
+        }
+        confirmBox.style.display = 'none';
+        // Use true byte-range streaming for video/audio/PDF whenever sender supports ranges + SW is active!
+        const wantsRange = (pInfo.kind === 'video' || pInfo.kind === 'audio' || pInfo.kind === 'pdf')
+          && curHello.supports_range && curHello.file_size > 0;
+        if (wantsRange) {
+          const sw = await ensureDropSW();
+          if (sw) {
+            mode = 'preview-stream';
+            accepted = true;
+            t0 = performance.now();
+            await sendAccept(curHello, 'stream');
+            return;
+          }
+        }
+        // Sequential E2EE in-memory stream -> instant inline render (images, text, .tar.gz gallery, or SW fallback)
+        mode = 'preview-blob';
+        accepted = true;
+        t0 = performance.now();
+        await sendAccept(curHello, '');
+      }
+
+      async function sendAccept(curHello, reqMode) {
         const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
         const peerKey = await crypto.subtle.importKey('raw', b64d(curHello.p256_pub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
         const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, kp.privateKey, 256);
@@ -234,12 +661,21 @@
         const myPubB64 = b64e(await crypto.subtle.exportKey('raw', kp.publicKey));
         const myMAC = await computeMAC(code, 'receiver', myPubB64);
         ws.send(JSON.stringify({
-          type: 'accept', cipher: 'p256-aesgcm', p256_pub: myPubB64,
-          resume_offset: received, use_direct_lan: false, auth_mac: myMAC
+          type: 'accept',
+          mode: reqMode || '',
+          cipher: 'p256-aesgcm',
+          p256_pub: myPubB64,
+          resume_offset: reqMode === 'stream' ? 0 : received,
+          use_direct_lan: false,
+          auth_mac: myMAC,
         }));
-        const modeLabel = fileWritable ? 'streaming to disk' : 'in-memory';
-        const resumeTag = received > 0 ? ` · resuming from ${fmtSize(received)}` : '';
-        setStatus(`Receiving ${curHello.file_name} (${modeLabel}${resumeTag})...`, '', curHello.file_size > 0 ? (received * 100 / curHello.file_size) : 5);
+        if (reqMode === 'stream') {
+          setStatus(`Starting E2EE live stream for ${curHello.file_name}...`, '', 20);
+        } else {
+          const modeLabel = mode === 'preview-blob' ? 'streaming preview' : (fileWritable ? 'streaming to disk' : 'in-memory');
+          const resumeTag = received > 0 ? ` · resuming from ${fmtSize(received)}` : '';
+          setStatus(`Receiving ${curHello.file_name} (${modeLabel}${resumeTag})...`, '', curHello.file_size > 0 ? (received * 100 / curHello.file_size) : 5);
+        }
       }
 
       function scheduleReconnect(reason) {
@@ -262,6 +698,10 @@
           ws.send(JSON.stringify({ type: 'hello_req' }));
         };
         ws.onclose = () => {
+          if (activeRange) {
+            activeRange.reply(null, 'connection dropped');
+            activeRange = null;
+          }
           if (!completed && !cancelled) scheduleReconnect('Connection dropped');
         };
         ws.onerror = () => {};
@@ -279,6 +719,15 @@
                 setStatus(`↻ Peer offline${at} — room kept open, waiting to resume...`, 'warn');
                 return;
               }
+              if (msg.type === 'stream_ready' && mode === 'preview-stream' && hello) {
+                const pInfo = classifyPreview(hello.file_name, hello.mime_type, hello.is_archive);
+                if (!activeStreamId) {
+                  await mountRangeStreamPlayer(hello, pInfo);
+                } else {
+                  pumpRangeQueue();
+                }
+                return;
+              }
               if (msg.type === 'hello') {
                 if (!msg.p256_pub) throw new Error('Sender does not support browser P-256 handshake');
                 const macFull = await computeMAC(code, 'sender', `${msg.mlkem_ek||''}:${msg.x25519_pub||''}:${msg.p256_pub}:${msg.file_sha256||''}`);
@@ -288,38 +737,59 @@
                 }
                 hello = msg;
                 if (accepted) {
-                  // Auto-resume seamlessly after reconnect or IP change!
-                  await sendAccept(hello);
+                  await sendAccept(hello, mode === 'preview-stream' ? 'stream' : '');
                   return;
                 }
-                // Show pre-transfer confirmation & save location prompt!
+
+                const pInfo = classifyPreview(hello.file_name, hello.mime_type, hello.is_archive);
+                // Auto-stream immediately if ?preview=1 OR sender passed `pockd send --preview`!
+                if (pInfo && (autoPreview || hello.preview)) {
+                  await beginPreview(hello);
+                  return;
+                }
+
+                // Show pre-transfer confirmation card with Stream Preview + Save options!
                 document.getElementById('rx-file-name').textContent = hello.file_name || 'download.bin';
                 const sz = hello.file_size > 0 ? fmtSize(hello.file_size) : 'live stream';
-                const kind = hello.is_archive ? 'Folder archive (.tar.gz)' : 'File';
+                const kind = pInfo ? pInfo.label : (hello.is_archive ? 'Folder archive (.tar.gz)' : 'File');
                 document.getElementById('rx-file-meta').textContent = `${kind} · ${sz} · E2EE verified`;
+
+                if (pInfo) {
+                  previewBtn.style.display = '';
+                  previewBtn.textContent = (pInfo.kind === 'video' && hello.supports_range)
+                    ? '▶ Stream Video Live (Zero Download · Seekable)'
+                    : `▶ Preview ${pInfo.label} (No Download)`;
+                  previewBtn.onclick = () => beginPreview(hello);
+                } else {
+                  previewBtn.style.display = 'none';
+                }
+
                 diskBtn.style.display = supportsDiskStream ? '' : 'none';
-                ramBtn.className = supportsDiskStream ? 'btn secondary' : 'btn';
+                diskBtn.className = pInfo ? 'btn secondary' : 'btn';
+                ramBtn.className = (supportsDiskStream || pInfo) ? 'btn secondary' : 'btn';
                 confirmBox.style.display = 'block';
-                setStatus('Confirm save destination above to begin transfer.', '', 4);
+                setStatus('Choose Stream Preview or Save Destination above.', '', 4);
 
                 diskBtn.onclick = async () => {
                   try {
                     const handle = await window.showSaveFilePicker({ suggestedName: hello.file_name || 'download.bin' });
                     fileHandle = handle;
                     fileWritable = await handle.createWritable();
+                    mode = 'download';
                     accepted = true;
                     confirmBox.style.display = 'none';
                     t0 = performance.now();
-                    await sendAccept(hello);
+                    await sendAccept(hello, '');
                   } catch (e) {
                     if (e.name !== 'AbortError') setStatus('Disk picker error: ' + e.message, 'err');
                   }
                 };
                 ramBtn.onclick = async () => {
+                  mode = 'download';
                   accepted = true;
                   confirmBox.style.display = 'none';
                   t0 = performance.now();
-                  await sendAccept(hello);
+                  await sendAccept(hello, '');
                 };
                 declineBtn.onclick = () => {
                   cancelled = true;
@@ -331,7 +801,36 @@
               }
               return;
             }
+
             const frame = new Uint8Array(ev.data);
+
+            // On-demand encrypted Byte-Range response frames (mode === 'preview-stream')
+            if (mode === 'preview-stream') {
+              if (frame[0] === 0x04 && activeRange) {
+                const totalLen = activeRange.parts.reduce((s, p) => s + p.byteLength, 0);
+                const merged = new Uint8Array(totalLen);
+                let pos = 0;
+                for (const p of activeRange.parts) { merged.set(p, pos); pos += p.byteLength; }
+                const done = activeRange;
+                activeRange = null;
+                done.reply(merged, null);
+                rangeBytesStreamed += totalLen;
+                setStatus(`▶ Streaming ${hello.file_name} live (E2EE) · ${fmtSize(rangeBytesStreamed)} buffered · seek anywhere`, 'ok', 100);
+                pumpRangeQueue();
+                return;
+              }
+              if (frame[0] === 0x01 && aesKey && activeRange) {
+                const aad = frame.subarray(1, 17);
+                const nonce = frame.subarray(17, 29);
+                const ct = frame.subarray(29);
+                const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, aesKey, ct);
+                activeRange.parts.push(new Uint8Array(plain));
+                return;
+              }
+              return;
+            }
+
+            // Sequential full-file or in-memory preview EOF
             if (frame[0] === 0x02) {
               completed = true;
               if (frame.length >= 33) eofSHA = hex(frame.subarray(1, 33));
@@ -357,18 +856,23 @@
               if (want && digest !== want) throw new Error(`SHA-256 mismatch (${digest.slice(0,12)} != ${want.slice(0,12)})`);
               ws.send(JSON.stringify({ type: 'done' }));
               ws.close();
-              const a = document.createElement('a');
-              a.href = URL.createObjectURL(blob);
-              a.download = hello.file_name || 'download.bin';
-              a.click();
+
+              if (mode === 'preview-blob') {
+                const pInfo = classifyPreview(hello.file_name, hello.mime_type, hello.is_archive);
+                await renderBlobPreview(blob, hello, pInfo);
+                btn.disabled = false;
+                return;
+              }
+              triggerBlobDownload(blob, hello.file_name);
               setStatus(`✓ Received ${hello.file_name} (${fmtSize(received)}) · SHA-256 verified`, 'ok', 100);
               btn.disabled = false;
               return;
             }
+
             if (frame[0] === 0x01 && aesKey) {
               const dv = new DataView(frame.buffer, frame.byteOffset + 1, 16);
               const off = Number(dv.getBigUint64(8, false));
-              if (off < received) return; // duplicate chunk after reconnect
+              if (off < received) return;
               const aad = frame.subarray(1, 17);
               const nonce = frame.subarray(17, 29);
               const ct = frame.subarray(29);
@@ -382,7 +886,8 @@
               received += u8.byteLength;
               const dt = Math.max(0.05, (performance.now() - t0) / 1000);
               const pct = hello.file_size > 0 ? (received * 100 / hello.file_size) : 50;
-              setStatus(`Decrypting ${hello.file_name} · ${fmtSize(received)} (${fmtSize(received/dt)}/s)`, '', pct);
+              const verb = mode === 'preview-blob' ? 'Streaming preview' : 'Decrypting';
+              setStatus(`${verb} ${hello.file_name} · ${fmtSize(received)} (${fmtSize(received/dt)}/s)`, '', pct);
             }
           }).catch((e) => {
             cancelled = true;
@@ -395,9 +900,15 @@
       }
 
       connectWS();
-    };
+    }
 
-    // STREAMING SEND from Browser (file.slice() + auto-reconnect + --keep-open toggle)
+    document.getElementById('rx-btn').onclick = () => startReceive(autoPreviewFlag);
+    if (m && m[1] && autoPreviewFlag) {
+      // Auto-connect & stream immediately when opened with ?preview=1!
+      startReceive(true);
+    }
+
+    // STREAMING SEND from Browser (supports full transfer AND live E2EE byte-range streaming!)
     const dz = document.getElementById('dropzone');
     const fi = document.getElementById('file-in');
     const txInfo = document.getElementById('tx-info');
@@ -408,7 +919,8 @@
     fi.onchange = () => { if (fi.files[0]) startSend(fi.files[0]); };
 
     async function startSend(file) {
-      const keepOpen = document.getElementById('keep-open-chk').checked;
+      const allowPreview = document.getElementById('preview-chk').checked;
+      const keepOpen = document.getElementById('keep-open-chk').checked || allowPreview;
       const r = new Uint8Array(4); crypto.getRandomValues(r);
       const code = `${100 + ((r[0]<<8|r[1]) % 900)}-${WORDS[r[2]%WORDS.length]}-${WORDS[r[3]%WORDS.length]}`;
       let sha = '';
@@ -420,9 +932,9 @@
       const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsURL = `${wsProto}//${location.host}/p2p/ws/${room}?role=sender${keepOpen ? '&keep_open=1' : ''}`;
 
-      const link = `${location.origin}/drop/${code}`;
+      const link = `${location.origin}/drop/${code}${allowPreview ? '?preview=1' : ''}`;
       txInfo.style.display = 'block';
-      txInfo.innerHTML = `<div style="color:var(--fg-2);margin-bottom:6px">Receive via CLI or Browser (no login${keepOpen ? ' · keep-open' : ''}):</div>
+      txInfo.innerHTML = `<div style="color:var(--fg-2);margin-bottom:6px">Receive or Stream Live (zero login${allowPreview ? ' · live preview' : ''}${keepOpen ? ' · keep-open' : ''}):</div>
         <div style="color:var(--accent);font-weight:700;margin-bottom:6px">pockd receive ${code}</div>
         <div><a href="${link}" style="color:var(--cyan)" target="_blank">${link}</a></div>`;
 
@@ -434,13 +946,18 @@
         const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
         const pubB64 = b64e(await crypto.subtle.exportKey('raw', kp.publicKey));
         const mac = await computeMAC(code, 'sender', `${pubB64}:${sha}`);
-        const hello = { type: 'hello', file_name: file.name, file_size: file.size, file_sha256: sha, keep_open: keepOpen, p256_pub: pubB64, auth_mac: mac };
+        const hello = {
+          type: 'hello', file_name: file.name, file_size: file.size, file_sha256: sha,
+          mime_type: file.type || '', preview: allowPreview, supports_range: file.size > 0,
+          keep_open: keepOpen, p256_pub: pubB64, auth_mac: mac,
+        };
         const ws = new WebSocket(wsURL);
         ws.binaryType = 'arraybuffer';
         let streaming = false;
         let abortStream = false;
+        let rangeAESKey = null;
 
-        setStatus(`Waiting for receiver (${code})...`, '', 5);
+        setStatus(`Waiting for viewer or receiver (${code})...`, '', 5);
         ws.onopen = () => { retry = 0; ws.send(JSON.stringify(hello)); };
         ws.onclose = () => {
           abortStream = true;
@@ -460,7 +977,8 @@
           }
           if (msg.type === 'peer_disconnected') {
             abortStream = true;
-            setStatus('↻ Receiver disconnected — room kept open, waiting for resume...', 'warn');
+            rangeAESKey = null;
+            setStatus('↻ Peer disconnected — room kept open, waiting for reconnect...', 'warn');
             return;
           }
           if (msg.type === 'reject') {
@@ -469,24 +987,58 @@
             return;
           }
           if (msg.type === 'done') {
+            rangeAESKey = null;
             if (!keepOpen) {
               doneAll = true;
               ws.send(JSON.stringify({ type: 'close_room' }));
               ws.close();
             } else {
-              setStatus(`✓ Transfer complete · Room staying open (${code}) for next receiver...`, 'ok', 100);
+              setStatus(`✓ Session complete · Room staying open (${code}) for next viewer...`, 'ok', 100);
             }
             return;
           }
+          if (msg.type === 'range' && rangeAESKey) {
+            const CHUNK = 256 * 1024;
+            const reqId = BigInt(msg.id || 0);
+            let cur = Math.max(0, Number(msg.start) || 0);
+            const end = Math.min(file.size - 1, Number(msg.end) || (file.size - 1));
+            while (cur <= end && ws.readyState === WebSocket.OPEN) {
+              const sliceEnd = Math.min(cur + CHUNK, end + 1);
+              const plain = new Uint8Array(await file.slice(cur, sliceEnd).arrayBuffer());
+              const aad = new Uint8Array(16);
+              const dv = new DataView(aad.buffer);
+              dv.setBigUint64(0, reqId, false);
+              dv.setBigUint64(8, BigInt(cur), false);
+              const nonce = crypto.getRandomValues(new Uint8Array(12));
+              const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, rangeAESKey, plain));
+              const frame = new Uint8Array(1 + 16 + 12 + ct.length);
+              frame[0] = 0x01; frame.set(aad, 1); frame.set(nonce, 17); frame.set(ct, 29);
+              ws.send(frame);
+              cur = sliceEnd;
+            }
+            const eof = new Uint8Array(9);
+            eof[0] = 0x04;
+            new DataView(eof.buffer).setBigUint64(1, reqId, false);
+            ws.send(eof);
+            return;
+          }
           if (msg.type === 'accept' && !streaming) {
-            streaming = true;
-            abortStream = false;
             try {
               const want = await computeMAC(code, 'receiver', msg.p256_pub || '');
               if (msg.auth_mac !== want) throw new Error('Receiver MAC mismatch');
               const peerKey = await crypto.subtle.importKey('raw', b64d(msg.p256_pub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
               const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, kp.privateKey, 256);
               const aesKey = await deriveAESKey(shared, code);
+
+              if (msg.mode === 'stream') {
+                rangeAESKey = aesKey;
+                ws.send(JSON.stringify({ type: 'stream_ready', file_size: file.size }));
+                setStatus(`▶ Serving live encrypted byte-range stream for ${file.name}...`, 'ok', 100);
+                return;
+              }
+
+              streaming = true;
+              abortStream = false;
               const CHUNK = 256 * 1024;
               let off = msg.resume_offset || 0;
               let lastCkpt = off;
@@ -532,4 +1084,3 @@
   </script>
 </body>
 </html>
-EOF
