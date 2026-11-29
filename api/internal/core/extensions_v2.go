@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -819,36 +820,34 @@ func (s *Service) ExtensionsOverview(ctx context.Context, a Actor) (*ExtensionsO
 	_ = s.ensureExtensionsV2Schema(ctx)
 	overrides := s.loadStageOverrides(ctx)
 	defs := defaultExtensionDefs()
+	// Every count is over the host mounts the caller can read: what workers
+	// found in files someone can't open is not theirs to count.
+	readable := s.readableHostMounts(ctx, a)
+	countBy := func(q string, into map[string]int64, extra string) {
+		rows, err := s.DB.Query(ctx, q)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var mount, key string
+			var cnt int64
+			if rows.Scan(&mount, &key, &cnt) == nil && readable[mount] {
+				if extra != "" {
+					key = extra
+				}
+				into[key] += cnt
+			}
+		}
+	}
 
 	extCounts := map[string]int64{}
-	if rows, err := s.DB.Query(ctx, `SELECT extension_id, COUNT(*) FROM node_enrichments GROUP BY extension_id`); err == nil {
-		for rows.Next() {
-			var eid string
-			var cnt int64
-			if rows.Scan(&eid, &cnt) == nil {
-				extCounts[eid] = cnt
-			}
-		}
-		rows.Close()
-	}
-	var legacyMdCount int64
-	_ = s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM host_mount_embeddings WHERE rel_path LIKE '%.md'`).Scan(&legacyMdCount)
-	extCounts["pock.markdown"] += legacyMdCount
+	countBy(`SELECT mount, extension_id, COUNT(*) FROM node_enrichments GROUP BY mount, extension_id`, extCounts, "")
+	countBy(`SELECT mount, '', COUNT(*) FROM host_mount_embeddings WHERE rel_path LIKE '%.md' GROUP BY mount`, extCounts, "pock.markdown")
 
 	spaceCounts := map[string]int64{}
-	if rows, err := s.DB.Query(ctx, `SELECT space, COUNT(*) FROM node_vectors GROUP BY space`); err == nil {
-		for rows.Next() {
-			var sp string
-			var cnt int64
-			if rows.Scan(&sp, &cnt) == nil {
-				spaceCounts[sp] = cnt
-			}
-		}
-		rows.Close()
-	}
-	var legacyEmbCount int64
-	_ = s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM host_mount_embeddings`).Scan(&legacyEmbCount)
-	spaceCounts["text_semantic"] += legacyEmbCount
+	countBy(`SELECT mount, space, COUNT(*) FROM node_vectors GROUP BY mount, space`, spaceCounts, "")
+	countBy(`SELECT mount, '', COUNT(*) FROM host_mount_embeddings GROUP BY mount`, spaceCounts, "text_semantic")
 
 	for i := range defs {
 		defs[i].EnrichedCount = extCounts[defs[i].ID]
@@ -864,11 +863,17 @@ func (s *Service) ExtensionsOverview(ctx context.Context, a Actor) (*ExtensionsO
 		}
 	}
 
-	var entCount, musicCount int64
-	_ = s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM entity_clusters WHERE node_count > 0`).Scan(&entCount)
-	_ = s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM node_enrichments WHERE music_json != '' AND music_json != '{}'`).Scan(&musicCount)
+	var entCount int64
+	for _, v := range s.visibleEntities(ctx, readable) {
+		if v.storedNodes > 0 {
+			entCount++
+		}
+	}
+	music := map[string]int64{}
+	countBy(`SELECT mount, '', COUNT(*) FROM node_enrichments WHERE music_json != '' AND music_json != '{}' GROUP BY mount`, music, "music")
+	musicCount := music["music"]
 
-	runs := s.ListEnrichmentRuns(ctx, 12)
+	runs := s.ListEnrichmentRuns(ctx, a, 12)
 	return &ExtensionsOverviewOut{
 		Extensions:  defs,
 		Backends:    s.checkMLBackends(ctx),
@@ -899,20 +904,25 @@ func (s *Service) UpdateExtensionStageConfig(ctx context.Context, extID string, 
 	return err
 }
 
-func (s *Service) ListEnrichmentRuns(ctx context.Context, limit int) []EnrichmentRun {
+// ListEnrichmentRuns is the latest runs the caller may see: a run over one
+// host mount to those who can read that mount, a run over every mount (or
+// by tag across them) to admins only.
+func (s *Service) ListEnrichmentRuns(ctx context.Context, a Actor, limit int) []EnrichmentRun {
 	if s.DB == nil || !s.DB.IsSQLite() {
 		return []EnrichmentRun{}
 	}
 	if limit <= 0 {
 		limit = 20
 	}
+	readable := s.readableHostMounts(ctx, a)
+	wholeDrive := a.User.IsAdmin() && scopeRoot(a) == nil
 	rows, err := s.DB.Query(ctx, `
 		SELECT id, scope_label, scope_mount, scope_rel, scope_tag, extension_id,
 		       stages_json, spaces_json, force, status, total, done, failed, message, started_at, finished_at
 		FROM enrichment_runs
 		ORDER BY started_at DESC
 		LIMIT $1
-	`, limit)
+	`, limit*10)
 	if err != nil {
 		return []EnrichmentRun{}
 	}
@@ -924,6 +934,12 @@ func (s *Service) ListEnrichmentRuns(ctx context.Context, limit int) []Enrichmen
 		var forceInt int
 		if rows.Scan(&r.ID, &r.ScopeLabel, &r.ScopeMount, &r.ScopeRel, &r.ScopeTag, &r.ExtensionID,
 			&stJSON, &spJSON, &forceInt, &r.Status, &r.Total, &r.Done, &r.Failed, &r.Message, &r.StartedAt, &r.FinishedAt) == nil {
+			if r.ScopeMount == "" && !wholeDrive || r.ScopeMount != "" && !readable[r.ScopeMount] {
+				continue
+			}
+			if len(out) >= limit {
+				break
+			}
 			r.Force = forceInt != 0
 			_ = json.Unmarshal([]byte(stJSON), &r.Stages)
 			_ = json.Unmarshal([]byte(spJSON), &r.Spaces)
@@ -1984,6 +2000,84 @@ func (s *Service) SimilarNodes(ctx context.Context, a Actor, id uuid.UUID, space
 
 // ---- Entities (People / Faces) & Music Track Discovery ----
 
+// readableHostMounts is the host mounts whose folder the caller can read,
+// by name. What extension workers derived from a host-mount file (faces,
+// tracks, vectors, run scopes) is shown only through these.
+func (s *Service) readableHostMounts(ctx context.Context, a Actor) map[string]bool {
+	out := map[string]bool{}
+	if s.hostMounts == nil || a.User == nil {
+		return out
+	}
+	s.hostMounts.mu.RLock()
+	mounts := append([]*hostMount(nil), s.hostMounts.order...)
+	s.hostMounts.mu.RUnlock()
+	for _, m := range mounts {
+		if _, err := s.hostAnchorAccess(ctx, a, m); err == nil {
+			out[m.Name] = true
+		}
+	}
+	return out
+}
+
+// entityVisibility is one person cluster as the caller sees it: its faces
+// and files in readable mounts, and whether any of it is elsewhere.
+type entityVisibility struct {
+	faces, nodes int64
+	hidden       bool
+	storedNodes  int64
+}
+
+// visibleEntities is the clusters with at least one face in a file the
+// caller can read (readable from readableHostMounts).
+func (s *Service) visibleEntities(ctx context.Context, readable map[string]bool) map[int64]*entityVisibility {
+	out := map[int64]*entityVisibility{}
+	hidden := map[int64]bool{}
+	rows, err := s.DB.Query(ctx, `SELECT cluster_id, mount, COUNT(*), COUNT(DISTINCT rel_path) FROM node_entities WHERE rejected = 0 GROUP BY cluster_id, mount`)
+	if err != nil {
+		return out
+	}
+	for rows.Next() {
+		var cid, faces, nodes int64
+		var mount string
+		if rows.Scan(&cid, &mount, &faces, &nodes) != nil {
+			continue
+		}
+		if !readable[mount] {
+			hidden[cid] = true
+			continue
+		}
+		v := out[cid]
+		if v == nil {
+			v = &entityVisibility{}
+			out[cid] = v
+		}
+		v.faces += faces
+		v.nodes += nodes
+	}
+	rows.Close()
+	if len(out) == 0 {
+		return out
+	}
+	if rows, err := s.DB.Query(ctx, `SELECT id, node_count FROM entity_clusters`); err == nil {
+		for rows.Next() {
+			var cid, n int64
+			if rows.Scan(&cid, &n) == nil {
+				if v := out[cid]; v != nil {
+					v.storedNodes = n
+				}
+			}
+		}
+		rows.Close()
+	}
+	for cid, v := range out {
+		v.hidden = hidden[cid]
+	}
+	return out
+}
+
+// ListEntities is the people found in files the caller can read. A person
+// also seen in files they can't read is listed with the counts of what they
+// can read only.
 func (s *Service) ListEntities(ctx context.Context, a Actor, q string, limit int) ([]EntityClusterOut, error) {
 	if s.DB == nil || !s.DB.IsSQLite() {
 		return []EntityClusterOut{}, nil
@@ -1993,48 +2087,59 @@ func (s *Service) ListEntities(ctx context.Context, a Actor, q string, limit int
 		limit = 60
 	}
 	q = strings.TrimSpace(strings.ToLower(q))
-	var rows interface {
-		Next() bool
-		Scan(...any) error
-		Close()
+	visible := s.visibleEntities(ctx, s.readableHostMounts(ctx, a))
+	if len(visible) == 0 {
+		return []EntityClusterOut{}, nil
 	}
-	var err error
-	if q != "" {
-		like := "%" + q + "%"
-		rows, err = s.DB.Query(ctx, `
-			SELECT id, name, auto_name, face_count, node_count, updated_at
-			FROM entity_clusters
-			WHERE node_count > 0 AND (LOWER(name) LIKE $1 OR LOWER(auto_name) LIKE $1)
-			ORDER BY (name != '') DESC, node_count DESC, face_count DESC
-			LIMIT $2
-		`, like, limit)
-	} else {
-		rows, err = s.DB.Query(ctx, `
-			SELECT id, name, auto_name, face_count, node_count, updated_at
-			FROM entity_clusters
-			WHERE node_count > 0
-			ORDER BY (name != '') DESC, node_count DESC, face_count DESC
-			LIMIT $1
-		`, limit)
-	}
+	rows, err := s.DB.Query(ctx, `
+		SELECT id, name, auto_name, face_count, node_count, updated_at
+		FROM entity_clusters
+		WHERE node_count > 0
+	`)
 	if err != nil {
 		return []EntityClusterOut{}, nil
 	}
 	defer rows.Close()
 	out := []EntityClusterOut{}
+	named := map[int64]bool{}
 	for rows.Next() {
 		var e EntityClusterOut
-		if rows.Scan(&e.ID, &e.Name, &e.AutoName, &e.FaceCount, &e.NodeCount, &e.UpdatedAt) == nil {
-			if e.Name == "" {
-				if e.AutoName != "" {
-					e.Name = e.AutoName
-				} else {
-					e.Name = fmt.Sprintf("Person #%d", e.ID)
-				}
-			}
-			e.CropURL = fmt.Sprintf("/api/v1/entities/%d/crop", e.ID)
-			out = append(out, e)
+		if rows.Scan(&e.ID, &e.Name, &e.AutoName, &e.FaceCount, &e.NodeCount, &e.UpdatedAt) != nil {
+			continue
 		}
+		named[e.ID] = e.Name != ""
+		v := visible[e.ID]
+		if v == nil {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(e.Name), q) && !strings.Contains(strings.ToLower(e.AutoName), q) {
+			continue
+		}
+		if v.hidden {
+			e.FaceCount, e.NodeCount = int(v.faces), int(v.nodes)
+		}
+		if e.Name == "" {
+			if e.AutoName != "" {
+				e.Name = e.AutoName
+			} else {
+				e.Name = fmt.Sprintf("Person #%d", e.ID)
+			}
+		}
+		e.CropURL = fmt.Sprintf("/api/v1/entities/%d/crop", e.ID)
+		out = append(out, e)
+	}
+	// Named people first, then by files and faces (as the list always was).
+	sort.SliceStable(out, func(i, j int) bool {
+		if ni, nj := named[out[i].ID], named[out[j].ID]; ni != nj {
+			return ni
+		}
+		if out[i].NodeCount != out[j].NodeCount {
+			return out[i].NodeCount > out[j].NodeCount
+		}
+		return out[i].FaceCount > out[j].FaceCount
+	})
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -2047,27 +2152,44 @@ func (s *Service) RenameEntity(ctx context.Context, id int64, name string) error
 	return err
 }
 
-func (s *Service) EntityCropPath(ctx context.Context, id int64) (string, error) {
+// EntityCropPath is a face crop of the person from a file the caller can
+// read: the cluster's representative face when it is one of those, else
+// the first such face. A person seen only in files the caller can't read
+// is not found.
+func (s *Service) EntityCropPath(ctx context.Context, a Actor, id int64) (string, error) {
 	if s.DB == nil || !s.DB.IsSQLite() {
 		return "", ErrNotFound
 	}
-	var p string
-	if err := s.DB.QueryRow(ctx, `SELECT representative_crop FROM entity_clusters WHERE id = $1`, id).Scan(&p); err != nil || p == "" {
+	readable := s.readableHostMounts(ctx, a)
+	var rep string
+	if err := s.DB.QueryRow(ctx, `SELECT representative_crop FROM entity_clusters WHERE id = $1`, id).Scan(&rep); err != nil {
 		return "", ErrNotFound
 	}
-	if _, err := os.Stat(p); err != nil {
-		var p2 string
-		if s.DB.QueryRow(ctx, `SELECT crop_path FROM node_entities WHERE cluster_id = $1 AND crop_path != '' LIMIT 1`, id).Scan(&p2) == nil && p2 != "" {
-			if _, err2 := os.Stat(p2); err2 == nil {
-				return p2, nil
-			}
+	rows, err := s.DB.Query(ctx, `SELECT mount, crop_path FROM node_entities WHERE cluster_id = $1 AND rejected = 0 AND crop_path != '' ORDER BY id`, id)
+	if err != nil {
+		return "", ErrNotFound
+	}
+	var crops []string
+	for rows.Next() {
+		var mount, p string
+		if rows.Scan(&mount, &p) == nil && readable[mount] {
+			crops = append(crops, p)
 		}
-		return "", ErrNotFound
 	}
-	return p, nil
+	rows.Close()
+	if rep != "" && slices.Contains(crops, rep) {
+		crops = append([]string{rep}, crops...)
+	}
+	for _, p := range crops {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p, nil
+		}
+	}
+	return "", ErrNotFound
 }
 
-func (s *Service) ListMusicTracks(ctx context.Context, limit int) ([]MusicTrackFacet, error) {
+// ListMusicTracks is the tracks recognised in files the caller can read.
+func (s *Service) ListMusicTracks(ctx context.Context, a Actor, limit int) ([]MusicTrackFacet, error) {
 	if s.DB == nil || !s.DB.IsSQLite() {
 		return []MusicTrackFacet{}, nil
 	}
@@ -2075,15 +2197,19 @@ func (s *Service) ListMusicTracks(ctx context.Context, limit int) ([]MusicTrackF
 	if limit <= 0 || limit > 100 {
 		limit = 40
 	}
-	rows, err := s.DB.Query(ctx, `SELECT music_json FROM node_enrichments WHERE music_json != '' AND music_json != '{}'`)
+	readable := s.readableHostMounts(ctx, a)
+	if len(readable) == 0 {
+		return []MusicTrackFacet{}, nil
+	}
+	rows, err := s.DB.Query(ctx, `SELECT mount, music_json FROM node_enrichments WHERE music_json != '' AND music_json != '{}'`)
 	if err != nil {
 		return []MusicTrackFacet{}, nil
 	}
 	defer rows.Close()
 	counts := map[string]*MusicTrackFacet{}
 	for rows.Next() {
-		var raw string
-		if rows.Scan(&raw) == nil {
+		var mount, raw string
+		if rows.Scan(&mount, &raw) == nil && readable[mount] {
 			var mi MusicTrackInfo
 			if json.Unmarshal([]byte(raw), &mi) == nil && mi.Title != "" {
 				k := strings.ToLower(mi.Artist + "\x00" + mi.Title)

@@ -198,16 +198,16 @@ SQLite-backed drive; elsewhere the lists are empty and the writes fail (500
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/v1/extensions` | | `ExtensionsOverview` |
+| GET | `/api/v1/extensions` | | `ExtensionsOverview` (over the mounts the caller can read) |
 | PATCH | `/api/v1/extensions/{id}` | `{stages: {<stage id>: bool}}` | `ExtensionsOverview` (admin) |
-| GET | `/api/v1/extensions/runs` | | `{runs: EnrichmentRun[]}`: the newest 20 |
+| GET | `/api/v1/extensions/runs` | | `{runs: EnrichmentRun[]}`: the newest 20 the caller may see |
 | POST | `/api/v1/extensions/runs` | `{folder_id?, tag?, extension_id?, stages?, spaces?, force?, limit?}` | 202 `EnrichmentRun` (admin) |
 | GET | `/api/v1/nodes/{id}/enrichment` | | `NodeEnrichment` |
 | POST | `/api/v1/nodes/{id}/enrich` | `{stages?, force?}` | `NodeEnrichment` after the run |
-| GET | `/api/v1/entities` | `?q=&limit=` | `{items: Entity[]}` |
+| GET | `/api/v1/entities` | `?q=&limit=` | `{items: Entity[]}` (from files the caller can read) |
 | PATCH | `/api/v1/entities/{id}` | `{name}` | `{ok: true}` (admin) |
-| GET | `/api/v1/entities/{id}/crop` | | the face crop image |
-| GET | `/api/v1/music/tracks` | `?limit=` | `{items: [{title, artist, count}]}` |
+| GET | `/api/v1/entities/{id}/crop` | | a face crop from a file the caller can read |
+| GET | `/api/v1/music/tracks` | `?limit=` | `{items: [{title, artist, count}]}` (from files the caller can read) |
 | GET | `/api/v1/clusters/map` | `?folder_id=&tag=&space=&k=` | `ClusterMap` |
 
 > **Permission:** all need a signed-in caller, with the usual cookie and
@@ -241,6 +241,11 @@ fields are ignored, and invalid JSON is 422 `invalid` "invalid request"
   "entities_count": 7, "music_tracks_count": 3 }
 ```
 
+Every count (`enriched_count`, a space's `count`, `entities_count`,
+`music_tracks_count`) is over the host mounts the caller can open, and
+`runs` are the runs they may see (below): what was found in files someone
+can't open is not counted for them.
+
 `PATCH /api/v1/extensions/{id}` merges `stages` into the stored on/off
 settings for that extension and answers the new overview. Neither the
 extension id nor the stage ids are checked against the known ones.
@@ -272,7 +277,10 @@ files and answers at once.
 ```
 
 `started_at` and `finished_at` are Unix seconds. `GET /api/v1/extensions/runs`
-lists the newest 20.
+lists the newest 20 the caller may see: a run over one host mount (`scope_mount`)
+to those who can open that mount, a run over every mount (`scope_mount` empty)
+to admins only (not through a folder-scoped token). `GET /api/v1/extensions/queue`
+lists its `active_runs` the same way.
 
 ### Node enrichment
 
@@ -309,8 +317,10 @@ extension handles, or a stage failure is 500 `internal`.
 
 ### Entities (people)
 
-`GET /api/v1/entities` lists face clusters that appear in at least one file,
-named ones first, then by file and face count. `q` matches the name or
+`GET /api/v1/entities` lists face clusters that appear in at least one file the
+caller can read (a host mount they can open), named ones first, then by file
+and face count. A cluster also seen in files they can't read is listed with
+`face_count` and `node_count` over the files they can read only. `q` matches the name or
 automatic name (case-insensitive substring). `limit` defaults to 60; a value
 above 200 falls back to 60. Not paged.
 
@@ -326,14 +336,16 @@ above 200 falls back to 60. Not paged.
 fallback shows again). An unknown id still answers `{ok: true}`. A non-numeric
 id is 422 `invalid`.
 
-`GET /api/v1/entities/{id}/crop` serves the cluster's representative face
-crop (or another crop of the same cluster when that file is gone) with
-`Cache-Control: private, max-age=86400`. 404 `not_found` when there is none.
+`GET /api/v1/entities/{id}/crop` serves a face crop of the cluster taken from a
+file the caller can read: the representative one when it is such a face,
+otherwise the first such crop still on disk, with
+`Cache-Control: private, max-age=86400`. 404 `not_found` when there is none,
+including a cluster seen only in files the caller can't read.
 
 ### Music tracks
 
-`GET /api/v1/music/tracks` counts recognised tracks across all enriched
-files, grouped by artist and title (case-insensitive), most frequent first.
+`GET /api/v1/music/tracks` counts recognised tracks across the enriched files
+the caller can read (host mounts they can open), grouped by artist and title (case-insensitive), most frequent first.
 `limit` defaults to 40; a value above 100 falls back to 40.
 
 ### Cluster map
@@ -500,9 +512,9 @@ Admins only: each handler checks `base_role` `admin` (403 `forbidden` otherwise)
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/v1/admin/backups` | | 200 `{config, snapshots, dir}` |
-| POST | `/api/v1/admin/backups/config` | `{enabled, interval_hours?, retention?, external_dir?}` | 200 `{config}` |
-| POST | `/api/v1/admin/backups/run` | | 200 `{snapshot, config, snapshots}` |
+| GET | `/api/v1/admin/backups` | | 200 `{config, snapshots, dir, supported, unsupported_reason?}` |
+| POST | `/api/v1/admin/backups/config` | `{enabled, interval_hours?, retention?, external_dir?}` | 200 `{config}`; 501 `not_configured` enabling where unsupported |
+| POST | `/api/v1/admin/backups/run` | | 200 `{snapshot, config, snapshots}`; 501 `not_configured` where unsupported |
 
 ```jsonc
 // BackupConfig
@@ -513,10 +525,11 @@ Admins only: each handler checks `base_role` `admin` (403 `forbidden` otherwise)
   "created_at": "2026-11-29T03:15:00Z", "path": "/data/backups/pock-snapshot-20261129-031500.db.gz" }
 ```
 
+- **Supported:** snapshots are a copy of a local SQLite database. On PostgreSQL (and a remote libSQL database) `supported` is false and `unsupported_reason` says so and how to back the database up instead (`pg_dump`, the provider's backups); there **Run** and enabling the schedule answer 501 `not_configured` with that reason as `message`, and the scheduler does nothing. Saving a disabled schedule still works.
 - **List:** `snapshots` are the `*.db.gz` files in the backups folder, newest first; `dir` is that folder's path.
 - **Config:** `enabled` is always replaced (left out means false). `interval_hours` and `retention` change only when above 0 (defaults 24 and 14). `external_dir` must be an absolute path without `..` (422 `invalid`) and not under `/etc`, `/System`, `/usr`, `/bin`, `/sbin`, `/private/etc` or `/var/root` (403 `forbidden`); empty or left out clears it. `last_run_at` and `last_error` in the body are ignored. Unknown fields are ignored too. The server does not check that the folder exists or is writable.
-- **Run** takes a snapshot now: a consistent copy of the database by SQLite `VACUUM INTO` (the live database file when that fails), gzipped to `pock-snapshot-<UTC yyyymmdd-hhmmss>.db.gz`. It then copies it to `external_dir` when set (copy errors are not reported), deletes the oldest snapshots beyond `retention` and sets `last_run_at`. A failure is stored in `last_error` and answers 500 `internal`.
-- `enabled` and `interval_hours` are stored, but in this version `drive-api` does not start the periodic backup loop, so snapshots are taken only by **Run**.
+- **Run** takes a snapshot now: a consistent copy of the database by SQLite `VACUUM INTO` (never a copy of the live file; a failed `VACUUM INTO` fails the run), gzipped to `pock-snapshot-<UTC yyyymmdd-hhmmss.mmm>.db.gz`. A run and a scheduled backup never run at once. It then copies it to `external_dir` when set (copy errors are not reported), deletes the oldest snapshots beyond `retention` and sets `last_run_at`. A failure is stored in `last_error` and answers 500 `internal`.
+- **Schedule:** `drive-api` runs the backup scheduler with its other background loops. A minute after start and then every 30 minutes it takes a snapshot when `enabled` and the last run is at least `interval_hours` old. A failed scheduled run is stored in `last_error` (and counts as the last run, so it is retried an interval later).
 
 ## Branding
 
@@ -560,8 +573,8 @@ The server updates its own binary from GitHub Releases: the latest release for c
   "platform": "linux/amd64" }
 ```
 
-- **Check** (GET): any signed-in caller, read-only tokens included. Answers the last check, running one first when none has been made or with `?force=1` (or `true`). A forced check skips the two-minute release cache. A failed check still answers 200, with `phase: "error"` and `last_error`. `busy_count` and `busy_reason` describe current work (requests, background jobs, plugin runs, worker jobs).
-- **Apply** (POST): admins only, and not through a read-only token; otherwise 403 with the plain-text body "admin required" (not the JSON error shape). Always checks GitHub first; a failed check is 500 `internal`. With no update it answers `update_available: false`. Otherwise it queues an update and answers at once with `phase: "downloading"`: the server downloads `pock-drive-<os>-<arch>` (`.exe` on Windows), checks its SHA-256 against a `<asset>.sha256` file when the release has one, and runs `<staged binary> version` as a self-test. When `wait_for_idle` is on it then waits for five quiet seconds in a row (giving up after 30 minutes), swaps the binary and restarts. `?force=1` skips the wait; `restarting` is true only then. A second apply while one is already queued is dropped.
+- **Check** (GET): an admin (read-only tokens included) gets the last check, the server running one first when none has been made or with `?force=1` (or `true`). Anyone else gets the state the last check left, never a new check, with `last_error`, `busy_count` and `busy_reason` empty; their `?force=1` is 403 `forbidden`. While an update is under way (`phase` `downloading`, `applying` or `restarting`, or a staged binary waiting for idle within an update cycle) a check runs nothing and answers the current state, so it cannot reset the update's phase. A forced check skips the two-minute release cache. A failed check still answers 200, with `phase: "error"` and `last_error`. `busy_count` and `busy_reason` describe current work (requests, background jobs, plugin runs, worker jobs).
+- **Apply** (POST): admins only, and not through a read-only token; otherwise 403 with the plain-text body "admin required" (not the JSON error shape). Checks GitHub first (unless an update is under way, as above); a failed check is 500 `internal`. With no update it answers `update_available: false`. Otherwise it queues an update and answers at once with `phase: "downloading"`: the server downloads `pock-drive-<os>-<arch>` (`.exe` on Windows), checks its SHA-256 against a `<asset>.sha256` file when the release has one, and runs `<staged binary> version` as a self-test. When `wait_for_idle` is on it then waits for five quiet seconds in a row (giving up after 30 minutes), swaps the binary and restarts. `?force=1` skips the wait; `restarting` is true only then. A second apply while one is already queued is dropped.
 - **Config** (PUT): admins only, not through a read-only token (403 plain text, as above). `channel` other than `nightly` becomes `stable`. `check_interval_minutes` 0 or less means 15 (stable) or 5 (nightly); the result is held to 1–1440. `repo` (`owner/name`) left out means the server's configured update repository. The settings are saved in the database, applied at once, and answered as the current UpdateStatus. A bad body is 422 `invalid`. Automatic checks run only while `auto_update` is true; a manual apply works either way.
 
 ## Federation

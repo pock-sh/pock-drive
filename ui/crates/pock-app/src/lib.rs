@@ -4708,6 +4708,9 @@ impl PockApp {
         }
         cx.notify();
 
+        // Only an admin can make the server check for a release; anyone
+        // else reads the state the last check left.
+        let force = force && self.me.as_ref().map(|m| m.user.is_admin()).unwrap_or(false);
         let api = self.api.clone();
         cx.spawn(async move |weak, cx| {
             let res = api.system_update_check(force).await;

@@ -309,6 +309,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	svc.StartScriptAutomation(background)
 	loops.Go(func() { svc.RunHostMountIndexer(background, log) })
 	loops.Go(func() { svc.RunMutualBackupScheduler(background, log) })
+	loops.Go(func() { srv.RunBackupScheduler(background) })
 	loops.Go(func() { svc.RunExtensionAutoIndexer(background, log) })
 	updateCtx, cancelForUpdate := context.WithCancel(ctx)
 	defer cancelForUpdate()

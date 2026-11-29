@@ -639,7 +639,7 @@ func (s *Service) ExtensionQueueStatus(ctx context.Context, a Actor) (*Extension
 			out.PendingEnrichment = out.TotalHostFiles - out.IndexedMetadata
 		}
 	}
-	if runs := s.ListEnrichmentRuns(ctx, 6); runs != nil {
+	if runs := s.ListEnrichmentRuns(ctx, a, 6); runs != nil {
 		out.ActiveRuns = runs
 	}
 	return out, nil

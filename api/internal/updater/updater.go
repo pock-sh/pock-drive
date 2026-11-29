@@ -449,17 +449,17 @@ func Apply(ctx context.Context, repo string) (*Status, error) {
 
 // Manager runs the smart idle-aware background auto-update engine.
 type Manager struct {
-	mu           sync.RWMutex
-	cfg          RuntimeConfig
-	status       Status
-	stagedPath   string
-	stagedTag    string
-	applying     bool
-	activityFn   ActivityFunc
-	shutdownFn   func() // graceful fast-cutover shutdown when managed by pm2/Docker/systemd
-	log          *slog.Logger
-	wakeCh       chan struct{}
-	manualCh     chan bool // true = force immediate even if busy, false = wait for idle
+	mu         sync.RWMutex
+	cfg        RuntimeConfig
+	status     Status
+	stagedPath string
+	stagedTag  string
+	applying   bool
+	activityFn ActivityFunc
+	shutdownFn func() // graceful fast-cutover shutdown when managed by pm2/Docker/systemd
+	log        *slog.Logger
+	wakeCh     chan struct{}
+	manualCh   chan bool // true = force immediate even if busy, false = wait for idle
 }
 
 func NewManager(initial RuntimeConfig, activity ActivityFunc, shutdown func(), log *slog.Logger) *Manager {
@@ -524,9 +524,41 @@ func (m *Manager) Snapshot(ctx context.Context) Status {
 	return st
 }
 
+// CheckNow checks for a release now. While an update is under way (a
+// download, the wait for idle, the swap, the restart) it checks nothing and
+// returns the state as it is: a check would reset what the update shows and
+// race with it.
 func (m *Manager) CheckNow(ctx context.Context, force bool) (*Status, error) {
+	m.mu.RLock()
+	// A staged binary left waiting for idle by an earlier cycle (applying
+	// unset) may be checked past: the check keeps its phase.
+	busy := m.applying || updateUnderWay(m.status.Phase) && m.status.Phase != "staged_waiting_idle"
+	m.mu.RUnlock()
+	if busy {
+		st := m.Snapshot(ctx)
+		return &st, nil
+	}
+	return m.check(ctx, force)
+}
+
+// updateUnderWay: the phases an update cycle (or a staged binary waiting
+// for idle) is in; a check must leave them be.
+func updateUnderWay(phase string) bool {
+	switch phase {
+	case "downloading", "staged_waiting_idle", "applying", "restarting":
+		return true
+	}
+	return false
+}
+
+// check is CheckNow for the update cycle itself, which holds applying.
+func (m *Manager) check(ctx context.Context, force bool) (*Status, error) {
 	cfg := m.Config()
-	m.setPhase("checking", "")
+	m.mu.Lock()
+	prevPhase := m.status.Phase
+	m.status.Phase = "checking"
+	m.status.LastError = ""
+	m.mu.Unlock()
 	st, err := CheckChannel(ctx, cfg, force)
 	if err != nil {
 		m.mu.Lock()
@@ -538,10 +570,9 @@ func (m *Manager) CheckNow(ctx context.Context, force bool) (*Status, error) {
 	}
 	m.mu.Lock()
 	stagedVer := m.status.StagedVersion
-	prevPhase := m.status.Phase
 	m.status = *st
 	m.status.StagedVersion = stagedVer
-	if prevPhase == "staged_waiting_idle" || prevPhase == "applying" || prevPhase == "restarting" {
+	if updateUnderWay(prevPhase) {
 		m.status.Phase = prevPhase
 	} else {
 		m.status.Phase = "idle"
@@ -616,7 +647,7 @@ func (m *Manager) runCycle(ctx context.Context, manual, forceImmediate bool) {
 	}()
 
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	st, err := m.CheckNow(checkCtx, manual)
+	st, err := m.check(checkCtx, manual)
 	cancel()
 	if err != nil {
 		if m.log != nil {
