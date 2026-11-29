@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/pock-sh/pock-drive/api/internal/core"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/pock-sh/pock-drive/api/internal/core"
 )
 
 func (h *Server) extensionsOverview(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +65,7 @@ func (h *Server) startEnrichmentRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) listEnrichmentRuns(w http.ResponseWriter, r *http.Request) {
-	runs := h.S.ListEnrichmentRuns(r.Context(), 20)
+	runs := h.S.ListEnrichmentRuns(r.Context(), ActorFrom(r.Context()), 20)
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
@@ -166,7 +166,7 @@ func (h *Server) entityCrop(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, &core.Error{Code: core.ErrInvalid, Msg: "invalid request"})
 		return
 	}
-	p, err := h.S.EntityCropPath(r.Context(), id)
+	p, err := h.S.EntityCropPath(r.Context(), ActorFrom(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -177,7 +177,7 @@ func (h *Server) entityCrop(w http.ResponseWriter, r *http.Request) {
 
 func (h *Server) listMusicTracks(w http.ResponseWriter, r *http.Request) {
 	lim, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := h.S.ListMusicTracks(r.Context(), lim)
+	items, err := h.S.ListMusicTracks(r.Context(), ActorFrom(r.Context()), lim)
 	if err != nil {
 		h.fail(w, r, err)
 		return

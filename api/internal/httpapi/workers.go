@@ -47,15 +47,29 @@ func (h *Server) authenticateWorker(next http.Handler) http.Handler {
 				}
 			}
 		}
-		// 2. Logged-in admin session cookie (allows Browser Web Worker tabs to join seamlessly)
-		if c, err := r.Cookie(sessionCookie); err == nil {
-			if u, err := h.S.SessionUser(r.Context(), c.Value); err == nil && u.IsAdmin() && u.DisabledAt == nil {
+		// 2. Logged-in admin session cookie (allows Browser Web Worker tabs to join seamlessly).
+		// It goes through the same checks as every other cookie request
+		// (authenticate: X-Drive-Request on writes, central access
+		// control), then must be an enabled admin's.
+		if _, err := r.Cookie(sessionCookie); err == nil {
+			cr := r.Clone(r.Context())
+			cr.Header.Del("Authorization") // the cookie is the credential here, not some other bearer
+			h.authenticate("web")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				a := ActorFrom(r.Context())
+				if a.User == nil || !a.User.IsAdmin() || a.User.DisabledAt != nil {
+					workerUnauthorized(w)
+					return
+				}
 				next.ServeHTTP(w, r)
-				return
-			}
+			})).ServeHTTP(w, cr)
+			return
 		}
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized", "message": "valid worker token or admin session required"})
+		workerUnauthorized(w)
 	})
+}
+
+func workerUnauthorized(w http.ResponseWriter) {
+	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized", "message": "valid worker token or admin session required"})
 }
 
 func (h *Server) workerRegister(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +133,7 @@ func (h *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 func (h *Server) workerJobProgress(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		WorkerID    string `json:"worker_id"`
+		LeaseToken  string `json:"lease_token"`
 		Progress    int    `json:"progress"`
 		Stage       string `json:"stage"`
 		DisplayName string `json:"display_name"`
@@ -127,7 +142,7 @@ func (h *Server) workerJobProgress(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	if err := h.S.ProgressWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.Progress, in.Stage, in.DisplayName); err != nil {
+	if err := h.S.ProgressWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.LeaseToken, in.Progress, in.Stage, in.DisplayName); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -136,16 +151,17 @@ func (h *Server) workerJobProgress(w http.ResponseWriter, r *http.Request) {
 
 func (h *Server) workerJobComplete(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		WorkerID string         `json:"worker_id"`
-		Result   map[string]any `json:"result"`
-		Logs     []string       `json:"logs"`
-		RunMs    int64          `json:"run_ms"`
+		WorkerID   string         `json:"worker_id"`
+		LeaseToken string         `json:"lease_token"`
+		Result     map[string]any `json:"result"`
+		Logs       []string       `json:"logs"`
+		RunMs      int64          `json:"run_ms"`
 	}
 	if err := decode(r, &in); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if err := h.S.CompleteWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.Result, in.Logs, in.RunMs); err != nil {
+	if err := h.S.CompleteWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.LeaseToken, in.Result, in.Logs, in.RunMs); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -155,6 +171,7 @@ func (h *Server) workerJobComplete(w http.ResponseWriter, r *http.Request) {
 func (h *Server) workerJobSuspend(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		WorkerID    string   `json:"worker_id"`
+		LeaseToken  string   `json:"lease_token"`
 		SnapshotB64 string   `json:"snapshot_b64"`
 		Logs        []string `json:"logs"`
 	}
@@ -162,7 +179,7 @@ func (h *Server) workerJobSuspend(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	if err := h.S.SuspendWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.SnapshotB64, in.Logs); err != nil {
+	if err := h.S.SuspendWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.LeaseToken, in.SnapshotB64, in.Logs); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -171,15 +188,16 @@ func (h *Server) workerJobSuspend(w http.ResponseWriter, r *http.Request) {
 
 func (h *Server) workerJobFail(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		WorkerID string   `json:"worker_id"`
-		Error    string   `json:"error"`
-		Logs     []string `json:"logs"`
+		WorkerID   string   `json:"worker_id"`
+		LeaseToken string   `json:"lease_token"`
+		Error      string   `json:"error"`
+		Logs       []string `json:"logs"`
 	}
 	if err := decode(r, &in); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if err := h.S.FailWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.Error, in.Logs); err != nil {
+	if err := h.S.FailWorkerJob(r.Context(), chi.URLParam(r, "id"), in.WorkerID, in.LeaseToken, in.Error, in.Logs); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -225,6 +243,7 @@ func (h *Server) adminRegisterPushWorker(w http.ResponseWriter, r *http.Request)
 		h.fail(w, r, &core.Error{Code: core.ErrInvalid, Msg: "endpoint_url is required for push workers"})
 		return
 	}
+	in.ByAdmin = true // an admin chose this endpoint, so it may be on this machine or the LAN's edge
 	node, err := h.S.RegisterWorker(r.Context(), in)
 	if err != nil {
 		h.fail(w, r, err)

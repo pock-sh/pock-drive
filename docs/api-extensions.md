@@ -17,7 +17,7 @@ Who may call a route:
   handler or the core function it calls checks the caller's role, as noted per
   route. A few non-admin paths check the role the same way.
 - **Worker**: `/api/worker/v1` takes the `DRIVE_WORKER_TOKEN` bearer secret
-  or the session cookie of an enabled admin.
+  or the session cookie of an enabled admin (checked as any cookie request is).
 - **Anonymous**: routes registered outside those groups; each section says what
   credential, if any, the handler checks itself.
 
@@ -44,9 +44,17 @@ worker job (runtime `worker`) or posts to the plugin's `webhook_url`
 > **Permission:** every route above except the worker upload needs a signed-in
 > caller (session cookie or bearer token); a cookie request other than GET or
 > HEAD must send `X-Drive-Request: 1`, and a read-only token is refused for
-> anything but GET and HEAD (403 "this token is read-only"). There is no admin
-> or capability check. Bindings are drive-wide, not per person: a binding is
-> usable by anyone who can open its scope folder. The worker upload is not
+> anything but GET and HEAD (403 "this token is read-only"). Bindings are
+> drive-wide, not per person. A binding, its runs and its status document are
+> shown only to admins and to people who can open its scope folder (anyone
+> else gets 404, or an empty list); for non-admins, config values whose key
+> looks secret (containing `secret`, `token`, `passw`, `key`, `cookie`,
+> `auth`, `credential`, `private` or `session`) read `"[hidden]"`.
+> Running an action needs the right to add files to the scope folder, as an
+> upload there would (403 otherwise). Plugin routes that run an action answer
+> POST only, and the read-only ones (`_status`, `_web_form`) GET and HEAD
+> only (405 `method_not_allowed` with an `Allow` header otherwise), so every
+> action goes through the `X-Drive-Request` check. The worker upload is not
 > behind any sign-in; its `token` query parameter is the credential.
 
 ### Quick actions
@@ -98,13 +106,15 @@ For runtime `worker` the job's parameters are the input plus `_action`,
 `config`), and it needs the plugin's `required_caps` (default
 `["psychoscript.v1"]`). For runtime `webhook` the drive posts
 `{run_id, binding_id, plugin_id, action_id, scope_path, target_node_id, config, input, upload_url}`
-to `webhook_url` with an `X-Pock-Plugin-Signature` header, waits up to 2
+to `webhook_url` with an `X-Pock-Plugin-Signature` header (hex HMAC-SHA256 of
+`plugin-webhook:<run id>` under the drive's secret), waits up to 2
 minutes, and marks the run failed on a transport error or HTTP 400 and above;
 a JSON answer becomes the run's `result` (with `http_status`).
 
 | Error | When |
 | --- | --- |
-| 404 `not_found` | No binding with that id ("plugin binding not found: …"), or its plugin is gone. |
+| 403 `forbidden` | The caller may not add files to the scope folder (a reader, a sealed folder, a read-only host mount), or the token is read-only. |
+| 404 `not_found` | No binding with that id that the caller can see ("plugin binding not found: …"), or its plugin is gone. |
 | 422 `invalid` | "plugin or binding is disabled". |
 | 422 `invalid` | "binding scope … is unavailable: …": the scope folder doesn't exist, isn't a folder, or the caller can't open it. |
 | 422 `invalid` | "field "…" is required". |
@@ -130,14 +140,19 @@ path relative to the binding (leading and trailing slashes ignored; the bare
 `/api/v1/p/{binding_id}` is path `/`).
 
 - No matching route: 404 `{"error": "not_found", "message": "no API route <METHOD> <path> registered for binding <id>"}`.
-- A route whose `action_id` is `_status` answers 200
+- A route whose `action_id` is `_status` answers GET (and HEAD) with 200
   `{binding: PluginBinding, plugin: {id, name, version, routes}, recent_runs: PluginRun[]}`
   (the newest 15 runs of the binding). It does not check that the binding is
-  enabled or that the caller can open its scope folder.
+  enabled. Only admins and people who can open the scope folder see it, and
+  secret-looking config values are hidden from non-admins as above.
 - Any other route runs its `action_id` exactly as
   [Running an action](#running-an-action) does, with trigger `rest` (a
   `trigger` in the request is ignored), the same input and `wait` rules, and
-  the same answers and errors.
+  the same answers and errors. It answers POST only.
+- A manifest (`POST /api/v1/plugins`) whose route runs an action with a method
+  other than POST, or whose `_status` / `_web_form` route isn't a GET, is 422
+  `invalid`; an empty `method` becomes POST (GET for those two). A route's
+  `kind` must be `api` or `web`.
 - An unknown `binding_id` is 404 `not_found`.
 
 The built-in media downloader registers `/download` (POST, runs `download`)
@@ -151,14 +166,18 @@ and `/status` (GET, `_status`).
 - No matching route: 404 `text/plain` "404 page not found". An unknown
   binding is a JSON 404 `not_found`.
 - A route whose `action_id` is `_web_form` renders a form built from the
-  plugin's first UI action, posting to the binding's `/submit` path.
+  plugin's first UI action, posting to the binding's `/submit` path. The page
+  sends the form with `fetch` and `X-Drive-Request: 1` (form-encoded, the
+  session cookie included) and shows the status from the page it gets back.
 - Any other route runs its action with trigger `web` and waits up to 60 s
   unless `wait` says otherwise, then answers the same page with the run's
   short id, status, saved file name and error. If the run can't be started the
   page shows the error message; the status is 200 either way.
-- The usual sign-in rules apply, so a browser form post signed in with the
-  session cookie is refused (403 "missing X-Drive-Request header"): plain HTML
-  forms can't send that header.
+- The usual sign-in rules apply: a plain HTML form post signed in with the
+  session cookie (one from another site, say) is refused (403 "missing
+  X-Drive-Request header"); the built-in form's own script sends the header.
+- Routes that run an action answer POST only; `_web_form` answers GET and
+  HEAD only (405 otherwise).
 
 The built-in media downloader registers `/` (GET, `_web_form`) and `/submit`
 (POST, runs `download`).
@@ -173,18 +192,31 @@ URL, and as `upload_url` in a webhook payload).
 
 | Parameter | Where | Meaning |
 | --- | --- | --- |
-| `token` | query | Required. Hex HMAC-SHA256 of `plugin-upload:<run id>` under the drive's secret, compared in constant time. The same value is the webhook's `X-Pock-Plugin-Signature`. It doesn't expire and can be used more than once. |
+| `token` | query | Required. `<expiry>.<signature>`: the expiry in Unix seconds (6 hours after the URL was handed out), and the hex HMAC-SHA256, under the drive's secret, of the run id, the id of the person who started the run and the expiry. It works once, and only while the run is `queued` or `running`. |
 | `X-Pock-Filename` | header | The file name, URL-decoded; the `filename` query parameter is used when the header is absent. Only the last path element is kept. Default `download_<first 8 of run id>.mp4`. |
 | `Content-Type` | header | The file's type; guessed from the name when empty. |
 
-- The file goes into the run's scope folder. In a host-mounted folder an
-  existing file with the same name and size is kept (`already_existed: true`);
-  a different size gets a free ` (1)`…` (99)` name. In a managed folder a
-  new file is created, owned by the person who started the run.
+- The file is saved as the person who started the run, once central access
+  control says they may still use the drive, with the checks an upload of
+  theirs gets: the right to add files to the run's scope folder, the seal,
+  folder quotas, and a limit of 16 GiB per file.
+- It goes into the run's scope folder. In a host-mounted folder an existing
+  file with the same name and size is kept (`already_existed: true`); a
+  different size gets a free ` (1)`…` (99)` name. In a managed folder it is
+  saved as a WebDAV PUT would be: a name in use gets a free ` (1)` name, and
+  the new file is that person's.
 - The run's `created_node_id` and `created_filename` are set, and a
   `file.created` event is emitted.
-- 401 `unauthenticated` for a missing or wrong `token`; 404 `not_found` for
-  an unknown run.
+- A refused or failed save writes nothing and leaves the URL usable (while it
+  lasts); a saved file uses it up.
+
+| Error | When |
+| --- | --- |
+| 401 `unauthenticated` | A missing, wrong or altered `token`, a token for another run, an unknown run, or the person who started the run is disabled or no longer allowed by central access control. |
+| 403 `forbidden` / `sealed` | That person may not add files to the folder, or it is sealed. |
+| 410 `upload_expired` | The token has expired, the run has finished, or the URL was already used. |
+| 413 `quota_exceeded` / `request_too_large` | Over a folder quota, or over the 16 GiB limit. |
+| 503 `access_unavailable` | Central access control could not be asked. |
 
 ## Extensions and enrichment
 
@@ -198,16 +230,16 @@ SQLite-backed drive; elsewhere the lists are empty and the writes fail (500
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/v1/extensions` | | `ExtensionsOverview` |
+| GET | `/api/v1/extensions` | | `ExtensionsOverview` (over the mounts the caller can read) |
 | PATCH | `/api/v1/extensions/{id}` | `{stages: {<stage id>: bool}}` | `ExtensionsOverview` (admin) |
-| GET | `/api/v1/extensions/runs` | | `{runs: EnrichmentRun[]}`: the newest 20 |
+| GET | `/api/v1/extensions/runs` | | `{runs: EnrichmentRun[]}`: the newest 20 the caller may see |
 | POST | `/api/v1/extensions/runs` | `{folder_id?, tag?, extension_id?, stages?, spaces?, force?, limit?}` | 202 `EnrichmentRun` (admin) |
 | GET | `/api/v1/nodes/{id}/enrichment` | | `NodeEnrichment` |
 | POST | `/api/v1/nodes/{id}/enrich` | `{stages?, force?}` | `NodeEnrichment` after the run |
-| GET | `/api/v1/entities` | `?q=&limit=` | `{items: Entity[]}` |
+| GET | `/api/v1/entities` | `?q=&limit=` | `{items: Entity[]}` (from files the caller can read) |
 | PATCH | `/api/v1/entities/{id}` | `{name}` | `{ok: true}` (admin) |
-| GET | `/api/v1/entities/{id}/crop` | | the face crop image |
-| GET | `/api/v1/music/tracks` | `?limit=` | `{items: [{title, artist, count}]}` |
+| GET | `/api/v1/entities/{id}/crop` | | a face crop from a file the caller can read |
+| GET | `/api/v1/music/tracks` | `?limit=` | `{items: [{title, artist, count}]}` (from files the caller can read) |
 | GET | `/api/v1/clusters/map` | `?folder_id=&tag=&space=&k=` | `ClusterMap` |
 
 > **Permission:** all need a signed-in caller, with the usual cookie and
@@ -241,6 +273,11 @@ fields are ignored, and invalid JSON is 422 `invalid` "invalid request"
   "entities_count": 7, "music_tracks_count": 3 }
 ```
 
+Every count (`enriched_count`, a space's `count`, `entities_count`,
+`music_tracks_count`) is over the host mounts the caller can open, and
+`runs` are the runs they may see (below): what was found in files someone
+can't open is not counted for them.
+
 `PATCH /api/v1/extensions/{id}` merges `stages` into the stored on/off
 settings for that extension and answers the new overview. Neither the
 extension id nor the stage ids are checked against the known ones.
@@ -272,7 +309,10 @@ files and answers at once.
 ```
 
 `started_at` and `finished_at` are Unix seconds. `GET /api/v1/extensions/runs`
-lists the newest 20.
+lists the newest 20 the caller may see: a run over one host mount (`scope_mount`)
+to those who can open that mount, a run over every mount (`scope_mount` empty)
+to admins only (not through a folder-scoped token). `GET /api/v1/extensions/queue`
+lists its `active_runs` the same way.
 
 ### Node enrichment
 
@@ -309,8 +349,10 @@ extension handles, or a stage failure is 500 `internal`.
 
 ### Entities (people)
 
-`GET /api/v1/entities` lists face clusters that appear in at least one file,
-named ones first, then by file and face count. `q` matches the name or
+`GET /api/v1/entities` lists face clusters that appear in at least one file the
+caller can read (a host mount they can open), named ones first, then by file
+and face count. A cluster also seen in files they can't read is listed with
+`face_count` and `node_count` over the files they can read only. `q` matches the name or
 automatic name (case-insensitive substring). `limit` defaults to 60; a value
 above 200 falls back to 60. Not paged.
 
@@ -326,14 +368,16 @@ above 200 falls back to 60. Not paged.
 fallback shows again). An unknown id still answers `{ok: true}`. A non-numeric
 id is 422 `invalid`.
 
-`GET /api/v1/entities/{id}/crop` serves the cluster's representative face
-crop (or another crop of the same cluster when that file is gone) with
-`Cache-Control: private, max-age=86400`. 404 `not_found` when there is none.
+`GET /api/v1/entities/{id}/crop` serves a face crop of the cluster taken from a
+file the caller can read: the representative one when it is such a face,
+otherwise the first such crop still on disk, with
+`Cache-Control: private, max-age=86400`. 404 `not_found` when there is none,
+including a cluster seen only in files the caller can't read.
 
 ### Music tracks
 
-`GET /api/v1/music/tracks` counts recognised tracks across all enriched
-files, grouped by artist and title (case-insensitive), most frequent first.
+`GET /api/v1/music/tracks` counts recognised tracks across the enriched files
+the caller can read (host mounts they can open), grouped by artist and title (case-insensitive), most frequent first.
 `limit` defaults to 40; a value above 100 falls back to 40.
 
 ### Cluster map
@@ -370,7 +414,7 @@ At most 420 files are placed; above that an even sample is taken
 The worker mesh runs extension thumbnails, ad hoc Psychoscript runs and plugin jobs on registered workers. It is separate from the transforms worker, which uses its own job table.
 
 - **Pull workers** (`kind` `native`, `remote`, `browser`; any kind without an `endpoint_url`) register, heartbeat and long-poll `/claim` for work.
-- **Push workers** (`kind` `lambda`, `firecracker` or `webhook` with an `endpoint_url`) are registered by an admin. When a job is queued the server waits about 150 ms, then, if no pull worker has taken it, POSTs the job envelope to the first online push worker whose capabilities match and records its answer.
+- **Push workers** (`kind` `lambda`, `firecracker` or `webhook` with an `endpoint_url`) are registered by an admin (or by a worker, with the limits under **Register** below). When a job is queued the server waits about 150 ms, then, if no pull worker has taken it, POSTs the job envelope to the first online push worker whose capabilities match and records its answer. Redirects are never followed.
 
 A job needs every capability in its `required_caps` (compared case-insensitively). Jobs are offered by `priority` (higher first: interactive thumbnails 90, ad hoc scripts 80, default 50, bulk thumbnail warming 20), then oldest first. Each job has `max_attempts` 3.
 
@@ -379,7 +423,7 @@ A job needs every capability in its `required_caps` (compared case-insensitively
 Routes under `/api/worker/v1` do not use API tokens. The caller must send either:
 
 - `Authorization: Bearer <DRIVE_WORKER_TOKEN>`, compared in constant time (this path is off when the server has no worker token set), or
-- the session cookie of an admin who is not disabled. This path does not ask central access control and does not require `X-Drive-Request: 1`.
+- the session cookie of an admin who is not disabled. It is checked as every cookie request is: `X-Drive-Request: 1` is required (403 "missing X-Drive-Request header" without it) and central access control is asked (401 when it refuses, 503 when it can't be reached).
 
 Anything else is 401 `{"error": "unauthorized", "message": "valid worker token or admin session required"}`. Note the code is `unauthorized` here, not the `unauthenticated` used by `/api/v1`. Bodies are JSON (at most 1 MiB, unknown fields 422 `invalid`).
 
@@ -388,16 +432,16 @@ Anything else is 401 `{"error": "unauthorized", "message": "valid worker token o
 | POST | `/api/worker/v1/register` | `{id?, name?, kind?, capabilities, local_mounts?, slots?, platform?, endpoint_url?, auth_header?}` | 200 WorkerNode |
 | POST | `/api/worker/v1/heartbeat` | `{worker_id, active_jobs, cpu_pct, mem_mb, capabilities?}` | 200 `{status}`: `online` or `paused` |
 | POST | `/api/worker/v1/claim` | `{worker_id, capabilities?, wait_seconds?}` | 200 JobEnvelope, or 204 when there is nothing to do |
-| POST | `/api/worker/v1/jobs/{id}/progress` | `{worker_id, progress, stage?, display_name?}` | 204 |
-| POST | `/api/worker/v1/jobs/{id}/complete` | `{worker_id, result?, logs?, run_ms?}` | 204 |
-| POST | `/api/worker/v1/jobs/{id}/suspend` | `{worker_id, snapshot_b64, logs?}` | 204 |
-| POST | `/api/worker/v1/jobs/{id}/fail` | `{worker_id, error, logs?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/progress` | `{worker_id, lease_token, progress, stage?, display_name?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/complete` | `{worker_id, lease_token, result?, logs?, run_ms?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/suspend` | `{worker_id, lease_token, snapshot_b64, logs?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/fail` | `{worker_id, lease_token, error, logs?}` | 204 |
 
-**Register** inserts or updates the worker by `id`. Defaults: a new UUID for `id`, `name` `worker-<first 8 of id>`, `kind` `native`, `slots` 2. Re-registering keeps a `paused` worker paused; otherwise the status becomes `online`. `auth_header` is the `Authorization` value the server sends to a push worker; it is held in memory only, so it is gone after a restart until the worker registers again.
+**Register** inserts or updates the worker by `id`. Defaults: a new UUID for `id`, `name` `worker-<first 8 of id>`, `kind` `native`, `slots` 2. Re-registering keeps a `paused` worker paused; otherwise the status becomes `online`. `auth_header` is the `Authorization` value the server sends to a push worker; it is held in memory only, so it is gone after a restart until the worker registers again (registering without one drops it). An `endpoint_url` must be an `http://` or `https://` URL with a host (422 `invalid` otherwise). One a worker registers here may not be on a loopback, link-local (169.254.0.0/16, the usual cloud metadata address, fe80::/10), unspecified or multicast address, a known metadata address (100.100.100.200, fd00:ec2::254), or one of this server's own addresses (its interfaces, or what its public URL resolves to): a literal such address is 422 `invalid`, and every push re-checks the address actually dialled after DNS, so a name resolving there fails the job. LAN addresses are allowed. An admin who wants such an endpoint registers it through `POST /api/v1/admin/workers/push`; a worker re-registering that id loses the exemption.
 
 **Heartbeat** stores `active_jobs`, `cpu_pct`, `mem_mb` and, when sent, a new `capabilities` list, then answers the worker's status. A paused worker should stop claiming. An unknown `worker_id` is 404 `not_found`.
 
-**Claim** waits up to `wait_seconds` (1 to 25; anything else means 12) for a job the worker can run, then answers 204. It also answers 204 at once for a paused worker, and when the caller goes away. Without `capabilities` the worker's registered list is used. A claim marks the job `running`, adds one to `attempts` and gives a 120-second lease. The `worker_id` need not be registered.
+**Claim** waits up to `wait_seconds` (1 to 25; anything else means 12) for a job the worker can run, then answers 204. It also answers 204 at once for a paused worker, and when the caller goes away. Without `capabilities` the worker's registered list is used. A claim marks the job `running`, adds one to `attempts` and gives a 120-second lease with a new random `lease_token`, answered in the envelope. The `worker_id` need not be registered.
 
 ```jsonc
 // JobEnvelope
@@ -408,16 +452,16 @@ Anything else is 401 `{"error": "unauthorized", "message": "valid worker token o
   "output_key": "…", "output_mime": "image/webp",
   "script": "…", "params": { "width": 512, "format": "webp" },
   "snapshot_b64": "…",          // only when resuming a suspended job
-  "lease_seconds": 120, "callback_base": "https://drive.example.com" }
+  "lease_seconds": 120, "lease_token": "…", "callback_base": "https://drive.example.com" }
 ```
 
-For plugin jobs `output_url` points at `/api/worker/v1/plugin-uploads/{id}?token=…`, `output_mime` is `application/octet-stream` and the lease is at least 600 seconds. That upload route is registered outside this group: the HMAC token in its URL is its only credential, and it does not use the worker token.
+For plugin jobs `output_url` points at `/api/worker/v1/plugin-uploads/{id}?token=…`, `output_mime` is `application/octet-stream` and the lease is at least 600 seconds. That upload route is registered outside this group: the signed, single-use, expiring token in its URL is its only credential (see [Worker plugin uploads](#worker-plugin-uploads)), and it does not use the worker token.
 
-**Progress** clamps `progress` to 0–100 and renews the lease for 120 seconds, but only when the job is `running` and leased to `worker_id`. It answers 204 either way. `stage` and `display_name` update the matching plugin run.
+Progress, complete, suspend and fail are accepted only from the lease holder: the job must be `running`, claimed by `worker_id`, with the `lease_token` of that claim. Anything else (another worker, a missing or old token, a job that is finished, cancelled, or was claimed again after its lease ran out) is 404 `not_found` "no running job with that id is leased to this worker", and changes nothing.
 
-**Complete** marks the job `done` with `progress` 100, stores `result` and `logs`, and adds to the worker's `jobs_completed` and average run time. When `run_ms` is 0 or missing it is measured from the job's start. **Suspend** marks the job `suspended` and stores `snapshot_b64` for a later resume. **Fail** puts the job back in the queue while `attempts` is below `max_attempts`; it is `failed` at once for plugin jobs and for errors containing "unsupported" or "QuickLook produced no thumbnail". Fail on an unknown job is 404 `not_found`; complete and suspend answer 204 whatever the id.
+**Progress** clamps `progress` to 0–100 and renews the lease for 120 seconds. `stage` and `display_name` update the matching plugin run.
 
-Complete, suspend and fail do not check that the job is leased to `worker_id` or that it is still running.
+**Complete** marks the job `done` with `progress` 100, stores `result` and `logs`, and adds to the worker's `jobs_completed` and average run time. When `run_ms` is 0 or missing it is measured from the job's start. **Suspend** marks the job `suspended` and stores `snapshot_b64` for a later resume. **Fail** puts the job back in the queue while `attempts` is below `max_attempts`; it is `failed` at once for plugin jobs and for errors containing "unsupported" or "QuickLook produced no thumbnail".
 
 A `running` job whose lease has passed goes back to `queued` (or to `failed` with `error` "worker lease expired" once attempts are used up) the next time a worker claims or an admin reads the overview.
 
@@ -451,7 +495,7 @@ These routes are in `/api/v1/admin`, so they take a session cookie or bearer tok
 ```
 
 - **Overview:** up to 100 workers, most recently seen first, and the 60 newest jobs. A pull worker not seen for 45 seconds is shown `offline` with `active_jobs` 0 (unless paused); push workers stay `online` until paused. Job counts in `summary` cover all jobs. Jobs carry `params`, `result`, `error` and `logs`, not the script source or snapshot.
-- **Push:** the body is the register body; `kind` defaults to `lambda` and `endpoint_url` is required (422 `invalid`). Only kinds `lambda`, `firecracker` and `webhook` are ever dispatched to. The push worker must answer the envelope with `{status, result, error, logs, snapshot_b64}`: HTTP 300 or above, or `status: "error"`, fails the job; `status: "suspend"` suspends it; anything else completes it.
+- **Push:** the body is the register body; `kind` defaults to `lambda` and `endpoint_url` is required (422 `invalid`; it must be http or https). An endpoint an admin registers may be on any address, this machine included. Only kinds `lambda`, `firecracker` and `webhook` are ever dispatched to. The push worker must answer the envelope with a 2xx and `{status, result, error, logs, snapshot_b64}`: `status: "error"` fails the job; `status: "suspend"` suspends it; anything else completes it. Any other answer (a redirect included: none is followed), a body that isn't JSON, or a transport error fails the job; the details are on the job (admins only), while a plugin run the job belongs to says only that the push worker could not be reached or answered HTTP `<code>`.
 - **Pause and resume** set the worker's status to `paused` or `online`. An unknown id still answers 204.
 - **Run script** queues a `script` job (priority 80) for any worker with `psychoscript.v1`, which is always added to `required_caps`. `name` defaults to `adhoc-script`. An empty `script` is 422 `invalid`.
 - **Retry** puts any job back in the queue with `attempts` 0, whatever its status. **Cancel** marks a `queued`, `running` or `suspended` job `cancelled`; a worker already running it is not told. Both answer 204 for an unknown id.
@@ -462,7 +506,7 @@ These routes are in `/api/v1/admin`, so they take a session cookie or bearer tok
 | --- | --- | --- | --- |
 | POST | `/api/v1/nodes/{id}/warm-thumbnails` | | 200 `{queued, already_cached, total_media}` |
 
-Any signed-in caller who can list the folder (managed or host-mounted). Read-only tokens are refused. `?limit=` caps the jobs queued: default 400, max 1000 (a larger value falls back to 400). It walks the folder's direct children (not subfolders) and, for each file with an extension thumbnail recipe that the caller can read, queues a 512-pixel WebP thumbnail job at priority 20 unless one is already stored. A job already queued or running for the same thumbnail is reused and counts as queued. `total_media` and `already_cached` count only the files looked at before the limit was reached. An id that is not a UUID or not readable is 404 `not_found`; a file is 422 `invalid` "not a folder".
+Any signed-in caller who can list the folder (managed or host-mounted). Read-only tokens are refused. `?limit=` caps the jobs queued: default 400, max 1000 (a larger value falls back to 400). It walks the folder's direct children (not subfolders) and, for each file with an extension thumbnail recipe that the caller can read (generated files are skipped: warming never builds one), queues a 512-pixel WebP thumbnail job at priority 20 unless one is already stored. A job already queued or running for the same thumbnail is reused and counts as queued. `total_media` and `already_cached` count only the files looked at before the limit was reached. An id that is not a UUID or not readable is 404 `not_found`; a file is 422 `invalid` "not a folder".
 
 ## Photos timeline and storage
 
@@ -500,9 +544,9 @@ Admins only: each handler checks `base_role` `admin` (403 `forbidden` otherwise)
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/v1/admin/backups` | | 200 `{config, snapshots, dir}` |
-| POST | `/api/v1/admin/backups/config` | `{enabled, interval_hours?, retention?, external_dir?}` | 200 `{config}` |
-| POST | `/api/v1/admin/backups/run` | | 200 `{snapshot, config, snapshots}` |
+| GET | `/api/v1/admin/backups` | | 200 `{config, snapshots, dir, supported, unsupported_reason?}` |
+| POST | `/api/v1/admin/backups/config` | `{enabled, interval_hours?, retention?, external_dir?}` | 200 `{config}`; 501 `not_configured` enabling where unsupported |
+| POST | `/api/v1/admin/backups/run` | | 200 `{snapshot, config, snapshots}`; 501 `not_configured` where unsupported |
 
 ```jsonc
 // BackupConfig
@@ -513,10 +557,11 @@ Admins only: each handler checks `base_role` `admin` (403 `forbidden` otherwise)
   "created_at": "2026-11-29T03:15:00Z", "path": "/data/backups/pock-snapshot-20261129-031500.db.gz" }
 ```
 
+- **Supported:** snapshots are a copy of a local SQLite database. On PostgreSQL (and a remote libSQL database) `supported` is false and `unsupported_reason` says so and how to back the database up instead (`pg_dump`, the provider's backups); there **Run** and enabling the schedule answer 501 `not_configured` with that reason as `message`, and the scheduler does nothing. Saving a disabled schedule still works.
 - **List:** `snapshots` are the `*.db.gz` files in the backups folder, newest first; `dir` is that folder's path.
 - **Config:** `enabled` is always replaced (left out means false). `interval_hours` and `retention` change only when above 0 (defaults 24 and 14). `external_dir` must be an absolute path without `..` (422 `invalid`) and not under `/etc`, `/System`, `/usr`, `/bin`, `/sbin`, `/private/etc` or `/var/root` (403 `forbidden`); empty or left out clears it. `last_run_at` and `last_error` in the body are ignored. Unknown fields are ignored too. The server does not check that the folder exists or is writable.
-- **Run** takes a snapshot now: a consistent copy of the database by SQLite `VACUUM INTO` (the live database file when that fails), gzipped to `pock-snapshot-<UTC yyyymmdd-hhmmss>.db.gz`. It then copies it to `external_dir` when set (copy errors are not reported), deletes the oldest snapshots beyond `retention` and sets `last_run_at`. A failure is stored in `last_error` and answers 500 `internal`.
-- `enabled` and `interval_hours` are stored, but in this version `drive-api` does not start the periodic backup loop, so snapshots are taken only by **Run**.
+- **Run** takes a snapshot now: a consistent copy of the database by SQLite `VACUUM INTO` (never a copy of the live file; a failed `VACUUM INTO` fails the run), gzipped to `pock-snapshot-<UTC yyyymmdd-hhmmss.mmm>.db.gz`. A run and a scheduled backup never run at once. It then copies it to `external_dir` when set (copy errors are not reported), deletes the oldest snapshots beyond `retention` and sets `last_run_at`. A failure is stored in `last_error` and answers 500 `internal`.
+- **Schedule:** `drive-api` runs the backup scheduler with its other background loops. A minute after start and then every 30 minutes it takes a snapshot when `enabled` and the last run is at least `interval_hours` old. A failed scheduled run is stored in `last_error` (and counts as the last run, so it is retried an interval later).
 
 ## Branding
 
@@ -560,8 +605,8 @@ The server updates its own binary from GitHub Releases: the latest release for c
   "platform": "linux/amd64" }
 ```
 
-- **Check** (GET): any signed-in caller, read-only tokens included. Answers the last check, running one first when none has been made or with `?force=1` (or `true`). A forced check skips the two-minute release cache. A failed check still answers 200, with `phase: "error"` and `last_error`. `busy_count` and `busy_reason` describe current work (requests, background jobs, plugin runs, worker jobs).
-- **Apply** (POST): admins only, and not through a read-only token; otherwise 403 with the plain-text body "admin required" (not the JSON error shape). Always checks GitHub first; a failed check is 500 `internal`. With no update it answers `update_available: false`. Otherwise it queues an update and answers at once with `phase: "downloading"`: the server downloads `pock-drive-<os>-<arch>` (`.exe` on Windows), checks its SHA-256 against a `<asset>.sha256` file when the release has one, and runs `<staged binary> version` as a self-test. When `wait_for_idle` is on it then waits for five quiet seconds in a row (giving up after 30 minutes), swaps the binary and restarts. `?force=1` skips the wait; `restarting` is true only then. A second apply while one is already queued is dropped.
+- **Check** (GET): an admin (read-only tokens included) gets the last check, the server running one first when none has been made or with `?force=1` (or `true`). Anyone else gets the state the last check left, never a new check, with `last_error`, `busy_count` and `busy_reason` empty; their `?force=1` is 403 `forbidden`. While an update is under way (`phase` `downloading`, `applying` or `restarting`, or a staged binary waiting for idle within an update cycle) a check runs nothing and answers the current state, so it cannot reset the update's phase. A forced check skips the two-minute release cache. A failed check still answers 200, with `phase: "error"` and `last_error`. `busy_count` and `busy_reason` describe current work (requests, background jobs, plugin runs, worker jobs).
+- **Apply** (POST): admins only, and not through a read-only token; otherwise 403 with the plain-text body "admin required" (not the JSON error shape). Checks GitHub first (unless an update is under way, as above); a failed check is 500 `internal`. With no update it answers `update_available: false`. Otherwise it queues an update and answers at once with `phase: "downloading"`: the server downloads `pock-drive-<os>-<arch>` (`.exe` on Windows), checks its SHA-256 against a `<asset>.sha256` file when the release has one, and runs `<staged binary> version` as a self-test. When `wait_for_idle` is on it then waits for five quiet seconds in a row (giving up after 30 minutes), swaps the binary and restarts. `?force=1` skips the wait; `restarting` is true only then. A second apply while one is already queued is dropped.
 - **Config** (PUT): admins only, not through a read-only token (403 plain text, as above). `channel` other than `nightly` becomes `stable`. `check_interval_minutes` 0 or less means 15 (stable) or 5 (nightly); the result is held to 1–1440. `repo` (`owner/name`) left out means the server's configured update repository. The settings are saved in the database, applied at once, and answered as the current UpdateStatus. A bad body is 422 `invalid`. Automatic checks run only while `auto_update` is true; a manual apply works either way.
 
 ## Federation
@@ -592,14 +637,19 @@ read-only").
 | DELETE | `/api/v1/peers/{server_id}` | | 200 `{"ok": true}` (admins) |
 | DELETE | `/api/v1/peers/grants/{id}` | | 200 `{"ok": true}` (admins) |
 
-> **Permission:** the overview has no role check: any signed-in person,
-> including a guest or a read-only token, gets the whole of it. The other three
-> need `base_role` `admin` (403 `forbidden` "admin required").
+> **Permission:** the overview is for any signed-in person, but only an
+> admin (`base_role` `admin`) gets the administration parts; see below. The
+> other three need `base_role` `admin` (403 `forbidden` "admin required").
 
-**Overview.** One answer with this server's signed document, the sign-in
-providers, every peer, every folder grant, every mutual backup, up to 12
-unexpired person invites (with their codes and invite URLs) and up to 12
-unexpired P2P sessions:
+**Overview.** For an admin, one answer with this server's signed document,
+the sign-in providers, every peer, every folder grant, every mutual backup,
+up to 12 unexpired person invites (with their codes and invite URLs) and up
+to 12 of the caller's own unexpired P2P sessions. Anyone else gets the same
+shape with `grants`, `backups` and `invites` empty, `peers` holding only
+the peers that are not revoked and only their `server_id`, `sign_pubkey`,
+`display_name`, `endpoint_url` and `trust_level` (the counters are 0),
+and `p2p_sessions` their own. Nobody, admins included, sees another
+person's P2P sessions: a session's code is what lets someone take the file.
 
 ```jsonc
 // FederationOverview
@@ -673,9 +723,11 @@ is `p2p_drop`: someone on a peer has offered a file by P2P code.
 | GET | `/api/v1/federation/inbox` | | 200 `{items: FederatedInboxItem[]}`: the newest 25 |
 | POST | `/api/v1/federation/inbox/{id}/read` | | 200 `{"ok": true}` |
 
-> **Permission:** any signed-in person. The inbox is one list for the whole
-> drive: it is not filtered by `target_handle` or by the caller, and anyone
-> can mark any item read.
+> **Permission:** any signed-in person, who sees only the items addressed to
+> them (`target_handle` equal to their username, or their name when they
+> have none, ignoring case) and the items addressed to no one in particular
+> (empty `target_handle`; not shown to guests). Marking read works only on
+> an item the caller sees (404 `not_found` "inbox item not found" otherwise).
 
 ```jsonc
 // FederatedInboxItem
@@ -687,8 +739,7 @@ is `p2p_drop`: someone on a peer has offered a file by P2P code.
   "read_at": 0, "created_at": 1764400000 }
 ```
 
-`read_at` is 0 until the item is marked read. Marking read sets it to now;
-the route answers 200 even for an id that does not exist.
+`read_at` is 0 until the item is marked read. Marking read sets it to now.
 
 ### Server-to-server P2P notify
 
@@ -696,8 +747,10 @@ the route answers 200 even for an id that does not exist.
 | --- | --- | --- | --- |
 | POST | `/api/v1/federation/p2p-notify` | `{from_handle, target_handle, code, file_name, file_size, source_endpoint?}` | 201 `FederatedInboxItem` |
 
-> **Permission:** no sign-in and no rate limit. The request must be signed by a
-> peered server that is not revoked (`trusted` and `restricted` both pass).
+> **Permission:** no sign-in; rate limited per client address like the other
+> public routes, and to 30 notices a minute per peer (429 `rate_limited`).
+> The request must be signed by a peered server that is not revoked
+> (`trusted` and `restricted` both pass).
 > A peer's drive calls this when one of its people uses notify-peer
 > ([below](#notify-a-person-on-a-peered-server)).
 
@@ -707,27 +760,30 @@ The body is read up to 1 MiB and the request must carry four headers:
 | --- | --- |
 | `X-Pock-Peer-ID` | the sending server's `server_id` |
 | `X-Pock-Peer-TS` | Unix seconds; must be within 120 s of this server's clock |
-| `X-Pock-Peer-Nonce` | a random string |
+| `X-Pock-Peer-Nonce` | a random string, 8 to 128 characters, new for every request |
 | `X-Pock-Peer-Sig` | base64url Ed25519 signature, by the peer's `sign_pubkey`, of `pock-s2s-v1\n<METHOD>\n<request URI>\n<hex SHA-256 of body>\n<ts>\n<nonce>` |
 
-The nonce is signed but not remembered, so a replay within the 120 s window is
-accepted. The item is stored with `kind: "p2p_drop"` and the peer's
-`server_id` and display name; `source_endpoint` defaults to the peer's
-`endpoint_url`. `target_handle` is stored as sent; it is not matched to a
-person.
+The nonce is remembered (per peer, in the database) for as long as the
+timestamp would pass, so a replayed request is refused. This holds for every
+signed server-to-server route (the backup routes too). The item is stored
+with `kind: "p2p_drop"` and the peer's `server_id` and display name;
+`source_endpoint` defaults to the peer's `endpoint_url` and must be an
+http(s) URL. `code` is required (at most 64 characters); handles are at
+most 128 characters and `file_name` 1024. `target_handle` decides who sees
+the item (see the inbox above).
 
 | Status | `error` | When |
 | --- | --- | --- |
 | 401 | `unauthenticated` | "missing peer signature headers" |
-| 403 | `forbidden` | "peer request timestamp expired", "unknown peer server", "peer server revoked", "invalid peer pubkey", "invalid peer signature", "peer request signature verification failed" |
-| 422 | `invalid` | "read body failed", "invalid json" |
+| 403 | `forbidden` | "peer request timestamp expired", "unknown peer server", "peer server revoked", "invalid peer pubkey", "invalid peer signature", "peer request signature verification failed", "invalid peer nonce", "peer request replayed" |
+| 422 | `invalid` | "read body failed", "invalid json", "notice field out of range", "source_endpoint must be an http(s) URL" |
+| 429 | `rate_limited` | too many requests from this address, or more than 30 notices a minute from this peer |
 
 ## Peer-to-peer transfer
 
 Direct file drops between browsers and desktops. The file bytes never pass
 through the drive except on the relay routes, and then only as an opaque
-encrypted stream. Creating a session and joining one by code (including the
-anonymous join routes) are documented with the session routes elsewhere; this
+encrypted stream. Creating a session is documented with the session routes elsewhere; this
 section covers the rest.
 
 ### Sessions and signalling
@@ -735,25 +791,32 @@ section covers the rest.
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/v1/p2p/sessions/{id}` | | 200 `P2PSession` |
-| POST | `/api/v1/p2p/sessions/{id}/signal` | `{answer_sdp?, kem_ciphertext?, ice_candidate?, status?, receiver_cert?}` | 200 `P2PSession` as updated |
+| POST | `/api/v1/p2p/sessions/{id}/signal` | `{answer_sdp?, kem_ciphertext?, ice_candidate?, status?, receiver_cert?, claim_token?}` | 200 `P2PSession` as updated |
+| GET | `/api/v1/p2p/join/{code}` | | 200 `P2PSession` |
+| POST | `/api/v1/p2p/join/{code}/signal` | as the session signal | 200 `P2PSession` as updated |
 
-> **Permission:** any signed-in person (signalling is a write, so not a
-> read-only token). Neither route checks that the caller is the sender or the
-> receiver.
+> **Permission:** the two session routes need a sign-in (signalling is a
+> write, so not a read-only token) and answer only the session's parties:
+> its sender, and the receiver who claimed it while signed in (404
+> `not_found` for anyone else). The two join routes are anonymous and rate
+> limited per client address: the code is the credential, so anyone holding
+> it may read the session and claim it once.
 
-`{id}` is the session id or its code (case-insensitive). 404 `not_found`
-"P2P session not found" when neither matches. Neither route checks
-`expires_at` (30 minutes after creation): an expired session is still
-returned and can still be signalled.
+A session is made by its sender (`POST /api/v1/p2p/sessions`) and lives
+10 minutes. Its `code` is 10 characters from `A-Z` and `2-9` without
+`I` and `O` (50 random bits), matched ignoring case. `{id}` is the
+session id or its code; `{code}` is the code only. 404 `not_found` "P2P
+session not found" when nothing unexpired matches.
 
 ```jsonc
 // P2PSession
-{ "id": "…", "code": "AB3XK9Q", "sender_handle": "ada", "sender_server_id": "…",
+{ "id": "…", "code": "K7QM2XWD9P", "sender_handle": "ada", "sender_server_id": "…",
   "sender_cert": { …DeviceCertificate }, "receiver_handle": "grace", "receiver_cert": { …DeviceCertificate },
   "file_name": "cut.mov", "file_size": 1048576, "kem_ciphertext": "…",
   "offer_sdp": "v=0…", "answer_sdp": "v=0…", "ice_candidates": ["candidate:…"],
-  "status": "waiting" | "answered" | "completed" | "expired",
-  "created_at": 1764400000, "expires_at": 1764401800 }
+  "status": "waiting" | "answered" | "connected" | "completed" | "failed" | "cancelled",
+  "created_at": 1764400000, "expires_at": 1764400600,
+  "claim_token": "…" }   // only in the answer to the claiming signal
 
 // DeviceCertificate
 { "v": 1, "iss": "<server_id>", "user_sub": "…", "handle": "ada", "device_id": "…",
@@ -761,17 +824,29 @@ returned and can still be signalled.
 ```
 
 `sender_cert`, `receiver_handle`, `receiver_cert`, `kem_ciphertext`,
-`offer_sdp` and `answer_sdp` are left out when empty.
+`offer_sdp`, `answer_sdp` and `claim_token` are left out when empty.
+Bodies are capped at 256 KiB; an SDP at 64 KiB, `kem_ciphertext` at 8 KiB,
+an ICE candidate at 4 KiB and a session at 64 candidates (422 `invalid`).
 
-**Signal.** Each field that is sent and not empty changes the session:
+**Signal.** Who may send what:
 
-- `answer_sdp` replaces the answer, sets `status` to `answered` and sets
-  `receiver_handle` to the caller's username (or name).
-- `kem_ciphertext` and `receiver_cert` replace the stored values. The
-  certificate is stored as sent; this route does not verify its signature.
-- `ice_candidate` is appended to `ice_candidates`.
-- `status` is applied last and stored as sent, so it overrides `answered`.
-  It is not checked against the four values above.
+- **Claim.** While nobody has claimed the session, a signal with
+  `answer_sdp` claims it: it stores the answer, `kem_ciphertext` and
+  `receiver_cert` (as sent; the certificate's signature is not verified
+  here), sets `status` to `answered`, and, when signed in, records the
+  caller as the receiver (`receiver_handle` is their username, or name).
+  The answer carries a `claim_token`, shown only this once. A signal
+  without `answer_sdp` before the claim is 422 `invalid` (except from the
+  sender). The sender's own account may claim too (sending to another of
+  their devices).
+- **After the claim** only the sender and the claimant may signal: the
+  claimant by the account that claimed, or with `claim_token` in the body.
+  Anyone else gets 409 `name_conflict` "this P2P session has already been
+  joined"; a second `answer_sdp`, `kem_ciphertext` or `receiver_cert`
+  is 409 too.
+- `ice_candidate` is appended to `ice_candidates`; `status` is applied
+  last and must be `answered`, `connected`, `completed`, `failed` or
+  `cancelled` (422 `invalid` otherwise).
 
 422 `invalid` "invalid json" for a malformed body.
 
@@ -788,12 +863,13 @@ a signed request to the peer's server-to-server notify route
 ([above](#server-to-server-p2p-notify)) at its `endpoint_url`, with
 `from_handle` set to the caller's username (or name), `code` trimmed and
 upper-cased, and `source_endpoint` set to this drive's `DRIVE_PUBLIC_URL`
-(`http://127.0.0.1:11446` when that is unset). The code is not checked
-against the caller's sessions.
+(`http://127.0.0.1:11446` when that is unset). The code must be one of the
+caller's own unexpired sessions (404 `not_found` "P2P session not found"
+otherwise), since the notice hands it to someone on the peer.
 
 | Status | `error` | When |
 | --- | --- | --- |
-| 404 | `not_found` | "peered server not found or revoked" |
+| 404 | `not_found` | "P2P session not found", "peered server not found or revoked" |
 | 422 | `invalid` | "invalid json" |
 | 500 | `internal` | the peer could not be reached, or answered other than 2xx |
 
@@ -818,8 +894,10 @@ lasts 5 minutes.
 it may see. Bodies are capped at 24 KiB.
 
 - `device_id` is required, at most 96 characters (422 `invalid`
-  otherwise). A heartbeat with a `device_id` already listed replaces that
-  entry, whoever sent it.
+  otherwise). A listed `device_id` belongs to the person who registered it:
+  their heartbeat refreshes it, anyone else's is 409 `name_conflict` "this
+  device id is registered by someone else". One person may list at most 16
+  devices at once (429 `rate_limited`).
 - `kind` is `desktop` or else `web`. `name` defaults to `Device` and is
   cut to 80 characters; `os` and `browser` to 32. A `kem_pub_b64` over
   4096 characters is dropped.
@@ -827,7 +905,8 @@ it may see. Bodies are capped at 24 KiB.
   of the same person. A same-person device also counts as `same_wifi` when
   either side has a private or loopback address. Sorted same-Wi-Fi first, then
   desktops, then by name.
-- `offers`: the live offers addressed to `device_id`, newest first.
+- `offers`: the live offers addressed to `device_id` and to the caller (an
+  offer is bound to the person whose device it was made for), newest first.
 
 ```jsonc
 // NearbyPeer
@@ -842,13 +921,18 @@ it may see. Bodies are capped at 24 KiB.
 
 **Offer** leaves an offer for a listed device. `to_device_id` and one of
 `code` or `session_id` are required (422 `invalid`). `mode` is `relay`
-or else `webrtc`; `from_name` defaults to `Nearby Device` and `file_name`
-to `file`. 404 `not_found` when the target is not listed; 403
-`forbidden` when it belongs to someone else on another network. The answer is
-the stored offer, with a new `offer_id`.
+or else `webrtc`; `from_name` defaults to `Nearby Device` (cut to 80
+characters) and `file_name` to `file` (cut to 255). `code` and
+`session_id` are at most 128 characters, `from_device_id` 96 and
+`kem_ct_b64` 8192 (422 `invalid`). 404 `not_found` when the target is not
+listed; 403 `forbidden` when it belongs to someone else on another network,
+or when `from_device_id` is a listed device of someone else. One person may
+have at most 32 live offers (429 `rate_limited`). A `relay` offer whose
+`session_id` is one of the caller's relay ids lets the target's owner
+download that relay. The answer is the stored offer, with a new `offer_id`.
 
-**Dismiss** deletes an offer. With `device_id` it deletes only an offer
-addressed to that device; without it, any offer with that `offer_id`. It
+**Dismiss** deletes an offer, if the caller made it or it was made for them.
+With `device_id` it deletes only an offer addressed to that device. It
 answers 200 whether or not anything was deleted.
 
 ### Relay
@@ -859,62 +943,82 @@ downloads it once.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| PUT | `/api/v1/p2p/relay/{id}` | raw bytes, at most 1 GiB | 200 `{id, bytes}` |
+| PUT | `/api/v1/p2p/relay/{id}` | raw bytes, at most 512 MiB | 200 `{id, bytes}` |
 | GET | `/api/v1/p2p/relay/{id}` | | 200 `application/octet-stream`, the bytes as uploaded |
 
 > **Permission:** any signed-in person (uploading is not open to a read-only
-> token). Downloading needs the uploader's own account or the same network as
-> the upload came from (403 `forbidden` otherwise).
+> token). Downloading needs the uploader's own account, or the account of
+> someone the uploader sent a `relay` nearby offer for this id (403
+> `forbidden` otherwise).
 
 - `{id}` is chosen by the sender: 6 to 64 characters of `A-Z a-z 0-9 - _`
-  (422 `invalid` otherwise). Uploading to an `id` already held replaces it,
-  whoever uploaded it.
+  (422 `invalid` otherwise). An `id` belongs to whoever uploaded to it
+  first: they may upload to it again (replacing it), anyone else gets 409
+  `name_conflict` "this relay id is in use" (also while an upload to it is
+  running).
+- One person holds at most 8 relay blobs and 1 GiB at once, and the process
+  8 GiB; an upload that would go over, or over 512 MiB, is 413
+  `quota_exceeded`.
 - The blob is kept in the server's temporary directory and removed when it is
   downloaded, or when a nearby or relay request finds it older than
   10 minutes. Like the nearby directory, relays are per API process.
 - The download is single-use: 404 `not_found` once taken, or for an unknown
   or expired `id`. It sends `Cache-Control: no-store` and
   `X-Content-Type-Options: nosniff`.
-- An upload over 1 GiB fails with 500 `internal`.
+- An upload over the limit is refused as above, and nothing is kept.
 
 ### Public WebSocket relay
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/public/p2p/ws/{room}` | WebSocket upgrade; query `role?` | 101, then frames |
+| GET | `/api/public/p2p/ws/{room}` | WebSocket upgrade; query `role` (`sender` or `receiver`) | 101, then frames |
 
-> **Permission:** anonymous, with no rate limit and no origin check. Knowing
-> the room name is the only credential.
+> **Permission:** anonymous: the CLI's drops (`pockd send` / `pockd receive
+> --relay <this drive>`) need no account, and both ends derive the room from
+> the drop code they share. Rate limited per client address like the other
+> public routes. A request with an `Origin` header must come from this
+> drive's own host or an origin it trusts with credentials (403 otherwise);
+> the CLI sends none.
 
-A blind relay for CLI and web drops: whatever one peer in a room sends (text
-or binary, at most 4 MiB a message) is forwarded unchanged to the other.
-Nothing is stored.
+A blind relay for CLI drops: whatever one peer in a room sends (text or
+binary, at most 1 MiB a message) is forwarded unchanged to the other.
+Nothing is stored. Refusals are plain text, before the upgrade:
 
-- `{room}`: 8 to 128 characters; otherwise 400 `invalid room` (plain text,
-  before the upgrade).
-- A room holds two connections. A third is accepted and closed at once.
+- `{room}`: 8 to 128 characters of `A-Z a-z 0-9 - _`; otherwise 400
+  `invalid room`. `role` other than `sender` or `receiver` is 400.
+- A room is opened by its sender: a receiver for a room with no sender gets
+  404. A room holds one sender and one receiver; another of either is 409.
+- One client address holds at most 8 relay connections (429); the process
+  holds at most 512 rooms and 1024 connections (503).
 - When the second peer joins, the first receives the text frame
   `{"type":"peer_joined"}`. There is no notice when a peer leaves; the room is
   removed when its last connection closes.
-- `role` is accepted but not used.
+- The server pings every 30 s; a connection that sends nothing (not even a
+  pong) for 2 minutes is closed. A peer left alone in a room for 30 minutes,
+  every connection of a room older than 6 hours, and a room that has carried
+  16 GiB are closed.
+- A message over 1 MiB closes the connection that sent it.
 
 ## Vault folders
 
 A vault folder is one whose files the clients encrypt before upload
 (`POCKVLT\x01`: Argon2id key derivation, XChaCha20-Poly1305). The drive only
 stores the folder's key-derivation salt and a verification token; it never
-sees the passphrase or the key.
+sees the passphrase or the key. The records are in the migrations on both
+PostgreSQL and SQLite/libSQL drives, and go with the folder when it is purged.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/v1/vaults` | | 200 `{items: VaultFolder[]}`, newest first, not paged |
-| GET | `/api/v1/nodes/{id}/vault` | | 200 `VaultFolder` |
-| POST | `/api/v1/nodes/{id}/vault` | `{salt_b64, verify_token_b64}` | 201 `VaultFolder` |
-| DELETE | `/api/v1/nodes/{id}/vault` | | 204 |
+| GET | `/api/v1/vaults` | | 200 `{items: VaultFolder[]}`, the vaults the caller can open, newest first, not paged |
+| GET | `/api/v1/nodes/{id}/vault` | | 200 `VaultFolder`. Needs read access to the folder |
+| POST | `/api/v1/nodes/{id}/vault` | `{salt_b64, verify_token_b64}` | 201 `VaultFolder`. Needs manage access to the folder |
+| DELETE | `/api/v1/nodes/{id}/vault` | | 204. Needs manage access to the folder |
 
-> **Permission:** any signed-in person (POST and DELETE not with a read-only
-> token). None of these routes checks the caller's access to the folder, or
-> that `{id}` is an existing folder: `{id}` is used as given.
+> **Permission:** the caller's access to the folder decides, as for any other
+> folder route: someone who can't open it gets 404 `not_found` from all four
+> (and doesn't see it listed); someone who can open it but not manage it
+> (a viewer or contributor) gets 403 `forbidden` from POST and DELETE.
+> POST and DELETE are refused to read-only tokens.
 
 ```jsonc
 // VaultFolder
@@ -922,15 +1026,15 @@ sees the passphrase or the key.
   "kdf": "argon2id", "cipher": "xchacha20poly1305", "created_by": "<user id>", "created_at": 1764400000 }
 ```
 
-- **List** returns every vault folder on the drive.
-- **Get** always answers 200: `{"enabled": false, "folder_id": "<id>"}` (with
+- **Get** answers `{"enabled": false, "folder_id": "<id>"}` (with
   `salt_b64`, `verify_token_b64`, `kdf` and `cipher` empty, and no
-  `created_by` or `created_at`) when the folder is not a vault.
+  `created_by` or `created_at`) for a folder that is not a vault. An `{id}`
+  that isn't a UUID, or no such folder, is 404; a file is 422 `invalid`
+  ("only a folder can be a vault").
 - **Enable** needs `salt_b64` and `verify_token_b64` (422 `invalid`
   "folder_id, salt_b64, and verify_token_b64 are required"). On a folder that
   is already a vault it replaces the salt and token and keeps the stored
-  `created_by` and `created_at`, although the answer shows the caller and
-  the current time.
+  `created_by` and `created_at`; the answer is the stored record.
 - **Delete** answers 204 whether or not the folder was a vault. It removes the
   vault record only; files already encrypted stay encrypted.
 
@@ -948,60 +1052,82 @@ handler or core function checks `base_role == "admin"` itself, as noted per row.
 | --- | --- | --- | --- |
 | POST | `/api/v1/me/password` | `{current_password, new_password}` (unknown fields are 422) | 204. Changes the caller's own password. `current_password` is checked only when the account already has a password; an account without one (for example a person who signs in through OIDC) sets one without it |
 | POST | `/api/v1/admin/users/{id}/password` | `{password}` (unknown fields are 422) | 204. Admins only (handler checks). Sets the account's password without the old one |
-| POST | `/api/v1/admin/users/{id}/disabled` | `{disabled: bool}` | 200 `{ok: true, disabled}`. Admins only (core checks). `true` sets `disabled_at`, `false` clears it |
-| DELETE | `/api/v1/admin/users/{id}` | | 204. Admins only (core checks). Deletes the account's API tokens, sessions and passkeys, then the account itself |
+| POST | `/api/v1/admin/users/{id}/disabled` | `{disabled: bool}` | 200 `{ok: true, disabled}`. Admins only, not with a read-only token (core checks). `true` sets `disabled_at` and ends the account's sessions, `false` clears it |
+| DELETE | `/api/v1/admin/users/{id}` | | 204. Admins only, not with a read-only token (core checks). Deletes the account with its API tokens, sessions and passkeys, in one transaction |
 
 Behaviour worth knowing:
 
-- **Own password:** the account is looked up by the caller's email among
-  people (`kind = 'person'`); a service account gets 404 `not_found`. Sessions
-  and tokens stay valid after a change.
+- **Password sign-in** (`POST /auth/login`, local and dev auth modes) is
+  throttled per account and per client address: after 10 failed attempts for
+  one account (or one name with no account behind it) within 15 minutes, and
+  50 from one address, every attempt is 429 `rate_limited` (with
+  `Retry-After`) until the window ends, the right password included. An
+  unknown name and a wrong password answer alike. With `issue_token: true`
+  the answer adds `token` and `token_expires_at`: a bearer token of kind
+  `session` (full access, like the cookie) that expires with the session
+  lifetime (30 days, as for the cookie). A disabled
+  account gets 403 `forbidden` once its password is right.
+- **Own password:** the account is the caller's own (by id); a service
+  account gets 404 `not_found`. Only a full sign-in may change it: a session
+  cookie, or a sign-in token that is not read-only or limited to a folder; a
+  personal API token or the drive app's token gets 403 `forbidden`. Wrong
+  current passwords count towards the same throttle as sign-in. Sessions and
+  tokens stay valid after a change.
 - **Admin set password:** works on any account id, an admin's or a service
   account's included. Existing sessions and tokens are not ended. An id that
   isn't a UUID, or no such account, is 404 `not_found`.
-- **Disable / enable:** a disabled account's sessions and tokens are refused
-  (401 `unauthenticated`) while it stays disabled, and work again once it is
-  enabled; nothing is deleted, and the central grant is not touched (compare
-  `/api/v1/admin/users/{id}/revoke` in [People, groups and audit](api.md#people-groups-and-audit-admins)).
-  A body without `disabled` enables the account. An unknown id still answers
-  200. The statement uses SQLite's `strftime`, so disabling fails (500
-  `internal`) on a PostgreSQL drive; enabling does not.
-- **Delete:** a hard delete, not run in one transaction. Rows that still
-  reference the account without `ON DELETE` (files, links and so on) make the
-  final delete fail (500 `internal`) after its tokens, sessions and passkeys
-  are already gone. An unknown id answers 204. No audit event is written.
+- **Disable / enable:** disabling deletes the account's browser sessions; its
+  tokens are refused (401 `unauthenticated`) while it stays disabled and work
+  again once it is enabled. Every way in refuses a disabled account: password
+  and passkey sign-in (403), single sign-on, the dev login, the drive app's
+  device link and the desktop hand-off. The central grant is not touched
+  (compare `/api/v1/admin/users/{id}/revoke` in [People, groups and audit](api.md#people-groups-and-audit-admins)).
+  A body without `disabled` enables the account. An unknown id is 404
+  `not_found`. The change is in the audit log (`user.updated`).
+- **Delete:** a hard delete, all or nothing. An account that files, links,
+  the audit log or other records still refer to can't be deleted: 409
+  `name_conflict`, and nothing is removed (disable it or revoke its access
+  instead). An unknown id is 404. The delete is in the audit log
+  (`user.removed`, reason "account deleted").
 
 | Error | Status | When |
 | --- | --- | --- |
 | `unauthenticated` | 401 | `/me/password`: "current password is incorrect" |
-| `forbidden` | 403 | The caller is not an admin (admin routes); a read-only token; a cookie request without `X-Drive-Request` |
-| `not_found` | 404 | `/me/password` for a non-person; `…/password` with an unknown or malformed id |
+| `forbidden` | 403 | The caller is not an admin (admin routes); a read-only token; a cookie request without `X-Drive-Request`; `/me/password` with a token that is not a full sign-in |
+| `not_found` | 404 | `/me/password` for a non-person; `…/password`, `…/disabled` and `DELETE` with an unknown id; `…/password` with a malformed id |
+| `name_conflict` | 409 | `DELETE`: the account still has records on the drive |
 | `invalid` | 422 | A password under 8 or over 1024 characters; bad JSON; `…/disabled` and `DELETE`: a malformed id ("invalid user id") or the caller's own id ("cannot disable / delete your own admin account") |
+| `rate_limited` | 429 | `/auth/login` and `/me/password` past the failed-attempt limit |
 
 ## Passkeys
 
-WebAuthn passkeys (Touch ID, security keys) as a second way to sign in. The
-tables are created only on SQLite and libSQL drives; on PostgreSQL these
-routes answer 500 `internal`. The relying-party id is the request's `Host`
-without its port (`localhost` for an empty host or `127.0.0.1`). Challenges are
-single-use and live 5 minutes. Timestamps in a Passkey are Unix seconds,
-not RFC 3339.
+WebAuthn passkeys (Touch ID, security keys) as a second way to sign in, on
+PostgreSQL and SQLite/libSQL drives alike. The relying-party id is the host
+of the drive's configured public URL (`DRIVE_PUBLIC_URL`), never the
+request's `Host`; a ceremony must run on the drive's public origin, or on
+the configured web front end's (`DRIVE_WEB_URL`) when that is the
+relying-party id or one of its subdomains. Challenges are single-use and live
+5 minutes. Timestamps in a Passkey are Unix seconds, not RFC 3339.
 
 Management routes (`/api/v1` group; read-only tokens may list only):
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/v1/auth/passkeys` | | `{items: Passkey[]}`, the caller's own, newest first (not paged) |
-| POST | `/api/v1/auth/passkeys/register/begin` | none | 200: creation options `{challenge, rp: {id, name}, user: {id, name, displayName}, pubKeyCredParams, timeout, authenticatorSelection}` for the caller |
-| POST | `/api/v1/auth/passkeys/register/finish` | `{label?, cred_id_b64, client_data_b64, pubkey_alg?, pubkey_spki_b64}` | 201 Passkey |
+| POST | `/api/v1/auth/passkeys/register/begin` | none | 200: creation options `{challenge, rp: {id, name}, user: {id, name, displayName}, pubKeyCredParams, timeout, attestation: "none", authenticatorSelection}` for the caller |
+| POST | `/api/v1/auth/passkeys/register/finish` | `{label?, cred_id_b64?, client_data_b64, attestation_object_b64}` | 201 Passkey |
 | DELETE | `/api/v1/auth/passkeys/{id}` | | 204. Deletes only a passkey of the caller's; any other id also answers 204 and changes nothing |
+
+Registering needs a full sign-in: a session cookie, or a sign-in token that is
+not read-only or limited to a folder. A personal API token or the drive app's
+token gets 403 `forbidden`.
 
 Sign-in routes (no account; rate-limited per IP):
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | POST | `/api/v1/auth/passkeys/login/begin` | none (ignored) | 200 `{challenge, rpId, timeout, userVerification: "preferred"}`; no `allowCredentials`, so the authenticator offers a discoverable credential |
-| POST | `/api/v1/auth/passkeys/login/finish` | `{cred_id_b64, client_data_b64, auth_data_b64, signature_b64}` | 200 `{user: User, token, server}` and the `drive_session` cookie |
+| POST | `/api/v1/auth/passkeys/login/finish` | `{cred_id_b64, client_data_b64, auth_data_b64, signature_b64}` | 200 `{user: User, token, token_expires_at, server}` and the `drive_session` cookie |
 
 ```jsonc
 // Passkey
@@ -1009,46 +1135,62 @@ Sign-in routes (no account; rate-limited per IP):
   "pubkey_alg": -7, "sign_count": 4, "created_at": 1764400000, "last_used_at": 1764403600 }
 ```
 
-All binary fields are base64url without padding. `register/begin` uses
-ES256 (-7) and Ed25519 (-8); `pubkey_alg` defaults to -7 and `label` to
-"Passkey (<month day>)".
+All binary fields are base64url without padding. `register/begin` offers
+ES256 (-7) and Ed25519 (-8); `label` defaults to "Passkey (<month day>)".
 
-**Registration** checks that `client_data_b64` decodes to type `webauthn.create`
-whose `challenge` is an unexpired registration challenge issued to the caller,
-and that `pubkey_spki_b64` is a parseable SPKI public key. There is no
-attestation: the public key is the one the client sends (from
-`getPublicKey()`), and the client data's `origin` is not checked.
+**Registration** (`client_data_b64` is the credential's
+`response.clientDataJSON`, `attestation_object_b64` its
+`response.attestationObject`) checks: client data of type `webauthn.create`,
+not cross-origin, from an allowed origin, carrying an unexpired registration
+challenge issued to the caller (consumed on lookup, whatever happens next);
+then in the attestation's authenticator data the `rpIdHash`, the
+user-present flag and an attested credential. The credential id and public
+key (ES256 on P-256, or Ed25519) are read from there; `cred_id_b64`, when
+sent, must match. The attestation statement is not verified ("none"
+attestation): the drive trusts the key the authenticator reports, not who
+made it. The older `pubkey_alg` and `pubkey_spki_b64` fields are ignored.
 
-**Sign-in** checks, in order: client data of type `webauthn.get` carrying an
-unexpired sign-in challenge (consumed on lookup, whatever happens next); a
-registered `cred_id_b64`; then the signature over
-`authenticatorData || SHA-256(clientDataJSON)` with the stored key (ECDSA with
-SHA-256, or Ed25519), and the signature counter (refused when both old and new
-counts are non-zero and the new one isn't higher). It does not check the
-client data's `origin`, the `rpIdHash` in the authenticator data, or the
-user-present and user-verified flags, and it does not look at the drive's
-auth mode or whether the account is disabled.
+**Sign-in** checks, in order: client data of type `webauthn.get`, not
+cross-origin, from an allowed origin, carrying an unexpired sign-in challenge
+(consumed on lookup, whatever happens next); the `rpIdHash` and user-present
+flag in `auth_data_b64`; a registered `cred_id_b64`; the signature over
+`authenticatorData || SHA-256(clientDataJSON)` with the stored key; and the
+signature counter, which must go up unless the authenticator keeps none
+(zero both times). Then the account: a disabled one is 403 `forbidden` ("this
+account has been disabled").
 
-On success the drive creates a session (the cookie is set when that works;
-the response is the same either way) and a new API token for the account,
-named "Passkey login", not read-only, kind `federated`, with no expiry: every
-passkey sign-in adds one. `server` is the drive's signed server document (or
-null). A disabled account still gets a 200, but its session and token are
-refused until it is enabled.
+On success the drive does what a password sign-in does: a session (the
+cookie) and a bearer token for clients that can't use the cookie, both with
+the session lifetime. The token is named "Passkey sign-in", kind `session`,
+full access, and expires at `token_expires_at`. `server` is the drive's
+signed server document (or null).
 
 | Error | Status | When |
 | --- | --- | --- |
-| `unauthenticated` | 401 | Sign-in: unknown or expired challenge, unregistered credential, invalid signature, counter rollback |
-| `forbidden` | 403 | Register finish: unknown or expired challenge, or one issued to someone else |
-| `invalid` | 422 | Bad JSON or base64url; wrong client-data type; authenticator data under 37 bytes; empty signature; an SPKI under 32 bytes or not a public key |
+| `unauthenticated` | 401 | Sign-in: unknown or expired challenge, unregistered credential or invalid signature ("passkey sign-in failed"), counter not higher |
+| `forbidden` | 403 | A ceremony from another origin or embedded cross-origin; another site's `rpIdHash`; no user presence; register: unknown or expired challenge, one issued to someone else, or a token that is not a full sign-in; sign-in: a disabled account |
+| `name_conflict` | 409 | Register: the credential is already registered |
+| `invalid` | 422 | Bad JSON or base64url; wrong client-data type; malformed authenticator data or attestation object; no attestation object; a key that is not ES256 or Ed25519; `cred_id_b64` not the attested one |
 | `rate_limited` | 429 | Sign-in routes |
-| `internal` | 500 | A stored key that is neither ECDSA nor Ed25519; a `cred_id_b64` registered twice (unique column); PostgreSQL drives |
+
+## Desktop mount token
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/v1/mount/token` | `{label?}` | 201 `{token, dav_url, sftp_port, expires_at}` |
+
+The bearer token the desktop app mounts `/dav` with. It needs the mount
+capability (403 `forbidden` otherwise) and is never more than the
+credential that asks for it: from a session cookie it is a full-access token
+of kind `session` that expires after the session lifetime; from a token it
+keeps that token's read-only flag, folder limit and kind (`api` and `mount`
+tokens mint the same kind), and expires no later than it.
 
 ## Desktop sign-in hand-off
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/auth/desktop-handoff` | query `callback` or `popup_origin`, `action?`, `token?` | 200 HTML page (`Cache-Control: no-store`, `frame-ancestors 'none'`) |
+| GET | `/auth/desktop-handoff` | query `callback` or `popup_origin`, `action?`; fragment `#token=` | 200 HTML page (`Cache-Control: no-store`, `frame-ancestors 'none'`) |
 
 No account and no rate limit. The page is how Pock Drive.app (or the hosted
 web client) gets a bearer token for this drive: it runs the sign-in in the
@@ -1066,8 +1208,11 @@ Query parameters:
   info (any path and query), else 400. It can't point off the machine.
 - `action`: `passkey_register`, or anything else (default `passkey_login`) for
   sign-in.
-- `token`: for `passkey_register`, the bearer token the page uses to call
-  `/api/v1/auth/passkeys/register/begin` and `…/register/finish`.
+- `token` (in the URL fragment, `#token=…`): for `passkey_register`, the
+  bearer token the page uses to call `/api/v1/auth/passkeys/register/begin`
+  and `…/register/finish`. The fragment never reaches the server; the page
+  removes it from the address bar. Older clients pass it as a `token` query
+  parameter, which still works.
 
 The page starts the passkey ceremony by itself after about 350 ms
 (sign-in through `/api/v1/auth/passkeys/login/begin` and `…/login/finish`), and
@@ -1080,6 +1225,8 @@ also offers a username and password form that posts to `/auth/login` with
   `action` (`passkey_login` or `password_login`), `token` and `user` (username or
   email).
 
+Either way the token is a sign-in token that expires with the session
+lifetime (see [Local accounts and passwords](#local-accounts-and-passwords)).
 After a registration it hands back `ok`, `action=passkey_register` and the
 new passkey's `id` instead of a token.
 

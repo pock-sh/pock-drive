@@ -1511,6 +1511,10 @@ pub struct AdminBackupsOut {
     pub config: BackupConfig,
     pub snapshots: Vec<BackupSnapshot>,
     pub dir: String,
+    /// False when this server's database can't be snapshotted (PostgreSQL,
+    /// remote libSQL); unsupported_reason then says how to back it up.
+    pub supported: Option<bool>,
+    pub unsupported_reason: String,
 }
 
 

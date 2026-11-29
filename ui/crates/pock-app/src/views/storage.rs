@@ -381,6 +381,11 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Never".into());
         let snaps = binfo.as_ref().map(|b| b.snapshots.clone()).unwrap_or_default();
+        // The server says when its database can't be snapshotted (PostgreSQL).
+        let unsupported = binfo
+            .as_ref()
+            .map(|b| b.unsupported_reason.clone())
+            .filter(|s| !s.is_empty());
 
         let mut c = Card::new()
             .child(
@@ -418,7 +423,9 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
                                 div()
                                     .text_size(theme.ty.sm)
                                     .text_color(theme.text_secondary)
-                                    .child(format!("Compressed SQLite snapshots with {retention}-copy retention + optional external SSD mirror. Last run: {last_run}")),
+                                    .child(unsupported.clone().unwrap_or_else(|| {
+                                        format!("Compressed SQLite snapshots with {retention}-copy retention + optional external SSD mirror. Last run: {last_run}")
+                                    })),
                             ),
                     )
                     .child(

@@ -993,7 +993,8 @@ async fn desktop_browser_handoff(api_base: &str, action: &str, token: Option<&st
                 crate::disk_mount::encode_path_segment(&cb)
             );
             if !token_owned.is_empty() {
-                handoff_url.push_str(&format!("&token={}", crate::disk_mount::encode_path_segment(&token_owned)));
+                // In the fragment, so the token never reaches the server's logs.
+                handoff_url.push_str(&format!("#token={}", crate::disk_mount::encode_path_segment(&token_owned)));
             }
             #[cfg(target_os = "macos")]
             { let _ = std::process::Command::new("/usr/bin/open").arg(&handoff_url).spawn(); }

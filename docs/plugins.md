@@ -10,7 +10,7 @@ Pock Drive's plugin system separates **reusable plugin definitions** from **fold
 A plugin manifest declares:
 - **Runtime**:
   - `worker` — runs a sandboxed **Psychoscript** recipe on the Unified Worker Mesh (`pock-worker`), automatically routed to any online worker advertising `required_caps` (e.g., `["psychoscript.v1", "media.download"]`).
-  - `webhook` — POSTs a signed JSON payload (`X-Pock-Plugin-Signature`) to an external HTTP endpoint with a one-time HMAC-signed `upload_url` so the webhook can write files straight back into the scoped folder.
+  - `webhook` — POSTs a signed JSON payload (`X-Pock-Plugin-Signature`) to an external HTTP endpoint with a single-use, expiring, HMAC-signed `upload_url` so the webhook can write one file straight back into the scoped folder, saved as the person who ran the action.
 - **UI Actions (`ui_actions`)**: Declarative toolbar buttons & form field schemas (`url`, `text`, `boolean`, `select`) rendered natively in GPUI modals **only inside folders matching a binding's scope**.
 - **Command Palette (`cmd_k_template`)**: Each enabled binding automatically registers a targeted `⌘K` / `Ctrl+K` quick action (e.g. `"Download to {{folder_name}}"` → **`Download to memes`**). Binding the same plugin to `/private/clips` later automatically adds **`Download to clips`**.
 - **Custom REST & Web Routes (`routes`)**:
@@ -91,12 +91,12 @@ Manage plugins visually in **Settings → Plugins** (`/settings/plugins`) or via
 | `GET /api/v1/plugins` | Full overview: installed plugins, bindings, `⌘K` quick actions, recent runs, and Event Bus log |
 | `POST /api/v1/plugins` | Register or update a custom Psychoscript or Webhook plugin (admin) |
 | `DELETE /api/v1/plugins/{id}` | Remove a custom plugin and its bindings (admin) |
-| `GET /api/v1/plugins/bindings` | List all bindings with resolved `target_node_id`, REST/Web bases, and MCP tool names |
+| `GET /api/v1/plugins/bindings` | List bindings with resolved `target_node_id`, REST/Web bases, and MCP tool names (admins see all; others only those whose folder they can open, with secret config values hidden) |
 | `POST /api/v1/plugins/bindings` | Bind a plugin to a folder path (`{plugin_id, scope_path, label?, recursive?, config?}`) |
 | `PATCH /api/v1/plugins/bindings/{id}` | Update scope, label, config, or pause/enable a binding |
 | `DELETE /api/v1/plugins/bindings/{id}` | Remove a binding |
 | `GET /api/v1/nodes/{id}/plugins` | Return scoped UI actions active for a specific folder |
-| `GET /api/v1/plugins/runs` | List recent plugin runs (`?binding_id=...&limit=30`) |
+| `GET /api/v1/plugins/runs` | List recent plugin runs (`?binding_id=...&limit=30`) of the bindings the caller can see |
 
 ---
 
