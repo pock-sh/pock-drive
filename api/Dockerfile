@@ -1,7 +1,7 @@
 # drive-api with the built SPA. Build from the repo root:
 #   docker build -f api/Dockerfile .
 # Optional Rosetta WASM preview component:
-#   docker build -f api/Dockerfile --build-arg ROSETTA_IMAGE=ghcr.io/nano112/olsyn-rosetta-wasm:<tag> .
+#   docker build -f api/Dockerfile --build-arg ROSETTA_IMAGE=ghcr.io/pock-sh/rosetta-wasm:<tag> .
 ARG ROSETTA_IMAGE=alpine:3.22
 FROM ${ROSETTA_IMAGE} AS rosetta-src
 

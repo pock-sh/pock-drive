@@ -51,13 +51,13 @@ function validPlan(p: Plan, available: number) {
 export async function readCameraPath(size: number, read: Reader, signal: AbortSignal): Promise<CameraPath | null> {
   if (!Number.isSafeInteger(size) || size < 60) return null
   const footer = await read(size - 16, 16, signal)
-  if (text(footer, 0, 8) !== 'OLSYNMM1') return null
+  if (text(footer, 0, 8) !== 'POCKMM01') return null
   const boxSize = Number(view(footer).getBigUint64(8))
   if (boxSize < 60 || boxSize > Math.min(size, 64 * MiB)) return null
   const start = size - boxSize
   const header = await read(start, 44, signal)
   if (view(header).getUint32(0) !== 1 || text(header, 4, 8) !== 'uuid' ||
-    Number(view(header).getBigUint64(8)) !== boxSize || text(header, 16, 40) !== 'olsyn-minimap-v1OLSYNMM1') return null
+    Number(view(header).getBigUint64(8)) !== boxSize || text(header, 16, 40) !== 'pockd-minimap-v1POCKMM01') return null
   const length = view(header).getUint32(40)
   if (!length || length > Math.min(16 * MiB, boxSize - 60)) return null
   const m = JSON.parse(decode.decode(await read(start + 44, length, signal)))

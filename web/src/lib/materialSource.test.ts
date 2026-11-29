@@ -54,7 +54,7 @@ describe('probing a .usdz', () => {
     const src = urlSource(async () => 'https://store.example/pkg.usdz', z.length, {}, impl)
     const probe = await probeMaterialPackage(src)
     expect(probe?.root).toBe('material.usda')
-    expect(probe?.layer).toContain('olsyn_manifestJson')
+    expect(probe?.layer).toContain('pock_manifestJson')
     expect(probe?.entries.size).toBe(9)
     expect(calls.map((c) => c.range)).toEqual([`bytes=0-${z.length - 1}`])
   })
@@ -97,7 +97,7 @@ describe('probing a .usdz', () => {
   })
 
   it('reads a root layer bigger than the first range with one more read', async () => {
-    const layer = `#usda 1.0\n(\n defaultPrim = "Materials"\n string olsyn_manifestJson = "{}"\n ${'doc = """' + 'x'.repeat(70_000) + '"""'}\n)\n`
+    const layer = `#usda 1.0\n(\n defaultPrim = "Materials"\n string pock_manifestJson = "{}"\n ${'doc = """' + 'x'.repeat(70_000) + '"""'}\n)\n`
     const big = bigPackage(layer, 1)
     const { impl, calls } = server(big)
     const probe = await probeMaterialPackage(urlSource(async () => 'u', big.length, {}, impl))
@@ -116,7 +116,7 @@ describe('probing a .usdz', () => {
 
   it('says model, never reading the file whole, when the server ignores Range', async () => {
     // A 50 MB geometry usdz with a 200 KB text root, and a 50 MB material package: only the start is pulled.
-    const stage = bigPackage(`#usda 1.0\n(\n defaultPrim = "Materials"\n string olsyn_manifestJson = "{}"\n)\n${'# pad\n'.repeat(200_000 / 6)}`, 50)
+    const stage = bigPackage(`#usda 1.0\n(\n defaultPrim = "Materials"\n string pock_manifestJson = "{}"\n)\n${'# pad\n'.repeat(200_000 / 6)}`, 50)
     const pkg = bigPackage(packageLayer(), 50)
     for (const z of [stage, pkg]) {
       const { impl, pulled } = wholeOnly(z)

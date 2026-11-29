@@ -1,7 +1,7 @@
 // Library material packages (usd-toolbox's `.usdz`, as the material library builds them), read in the page without rosetta: the
 // pinned rosetta refuses them (the manifest string trips usd.text_token_limit, OpenPBR on the universal
 // outputs:surface is usd.shader_unsupported, and a stage with no meshes is scene.empty). A package is a stored
-// (uncompressed) zip whose root layer is `material.usda`; its `customLayerData.olsyn_manifestJson` lists each
+// (uncompressed) zip whose root layer is `material.usda`; its `customLayerData.pock_manifestJson` lists each
 // material's OpenPBR inputs, as constants or textures in resolution tiers (`preview` 512, `1k`, `2k`) at
 // `textures/<sha256>.<ext>`, and its tile size in mm. Pure logic here (no fetches, no three): zip records, the USD
 // string literal, the manifest and the choices made from it.
@@ -185,12 +185,12 @@ const COMPOSES = /\b(?:subLayers|references|payload|payloads|inherits|specialize
 export const USD_LAYER = /\.usd[acz]?$/i
 
 /**
- * Is this root layer a library material package's? Its manifest (`olsyn_manifestJson`), `defaultPrim = "Materials"`,
+ * Is this root layer a library material package's? Its manifest (`pock_manifestJson`), `defaultPrim = "Materials"`,
  * no geometry, and nothing composed in from another layer (sublayers, references, payloads, any `@….usd*@` path),
  * so what it draws is all here. Anything else opens as a model, as before.
  */
 export function isMaterialPackageLayer(text: string): boolean {
-  return /\bdefaultPrim\s*=\s*"Materials"/.test(text) && /\bstring\s+olsyn_manifestJson\s*=/.test(text) && !GEOMETRY.test(text) && !COMPOSES.test(text)
+  return /\bdefaultPrim\s*=\s*"Materials"/.test(text) && /\bstring\s+pock_manifestJson\s*=/.test(text) && !GEOMETRY.test(text) && !COMPOSES.test(text)
 }
 
 /** Other USD layers a package may carry beside its root (provenance), and how big each may be. */

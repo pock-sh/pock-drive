@@ -130,8 +130,8 @@ export function packageLayer(manifest: unknown = sampleManifest(), opts: { geome
     metersPerUnit = 1.0
     upAxis = "Y"
     customLayerData = {
-    string olsyn_builder = "usd-toolbox"
-    string olsyn_manifestJson = ${usdQuote(JSON.stringify(manifest))}
+    string pock_builder = "usd-toolbox"
+    string pock_manifestJson = ${usdQuote(JSON.stringify(manifest))}
 }
 )
 
@@ -139,7 +139,7 @@ def Scope "Materials"
 {
     def Material "TEST_FLAT_GREY" (
         customData = {
-    string olsyn_tiling = "{\\"width_mm\\":600.0,\\"height_mm\\":300.0,\\"repeat\\":\\"straight\\"}"
+    string pock_tiling = "{\\"width_mm\\":600.0,\\"height_mm\\":300.0,\\"repeat\\":\\"straight\\"}"
 }
     )
     {

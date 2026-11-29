@@ -13,10 +13,10 @@ function box(manifest: unknown) {
   v.setUint32(0, 1)
   head.set(enc.encode('uuid'), 4)
   v.setBigUint64(8, BigInt(size))
-  head.set(enc.encode('olsyn-minimap-v1OLSYNMM1'), 16)
+  head.set(enc.encode('pockd-minimap-v1POCKMM01'), 16)
   v.setUint32(40, json.length)
   head.set(json, 44)
-  head.set(enc.encode('OLSYNMM1'), size - 16)
+  head.set(enc.encode('POCKMM01'), size - 16)
   v.setBigUint64(size - 8, BigInt(size))
   const read = vi.fn(async (from: number, length: number) => bytes.slice(from, from + length))
   return { bytes, read }

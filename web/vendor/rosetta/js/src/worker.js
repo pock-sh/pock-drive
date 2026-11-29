@@ -1,6 +1,6 @@
 // Web Worker entry: runs rosetta off the main thread.
 //
-//   const worker = new Worker(new URL("@olsyn/rosetta/worker", import.meta.url), { type: "module" });
+//   const worker = new Worker(new URL("@pock-sh/rosetta/worker", import.meta.url), { type: "module" });
 //
 // Use it through ./worker-client.js (`RosettaWorker`). Messages are
 // `{id, type, ...args}` and replies `{id, ok, value}` or `{id, ok: false, error}`;

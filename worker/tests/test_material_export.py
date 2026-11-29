@@ -692,7 +692,7 @@ def test_verified_files_pass(settings, component, tmp_path):
     assert [f.read_text() for f, _ in files] == ["abc", "{}"]
 
 
-PACKAGE = "materialExport reads usd-toolbox material packages (usdz or usda with olsyn_manifestJson): "
+PACKAGE = "materialExport reads usd-toolbox material packages (usdz or usda with pock_manifestJson): "
 TEXTURE = "textures/" + "ab" * 32 + ".png"
 
 

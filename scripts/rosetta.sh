@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Precompile rosetta's WASI component (rosetta_component.wasm, from
-# Nano112/olsyn-rosetta) for the local worker: .local/rosetta.cwasm.
+# pock-sh/rosetta) for the local worker: .local/rosetta.cwasm.
 #   scripts/rosetta.sh path/to/rosetta_component.wasm
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

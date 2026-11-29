@@ -1,7 +1,7 @@
 """rosetta material export on usd-toolbox material packages.
 
 rosetta's materialExport reads only usd-toolbox packages: a root layer with
-defaultPrim "Materials" whose customLayerData carries olsyn_manifestJson
+defaultPrim "Materials" whose customLayerData carries pock_manifestJson
 (schema_version 1, materials[] with OpenPBR surface inputs as texture tiers
 or constants, tiling), textures stored as textures/<sha256>.<ext>, and a
 MaterialX OpenPBR network on each Material. package() builds small ones of
@@ -152,7 +152,7 @@ def material(ident, name, slots=(), files=None):
     string name = "{name}"
 }}
         customData = {{
-    string olsyn_tiling = {_usd_string(json.dumps(tiling, separators=(",", ":")))}
+    string pock_tiling = {_usd_string(json.dumps(tiling, separators=(",", ":")))}
 }}
     )
     {{
@@ -186,9 +186,9 @@ def package_files(materials):
     upAxis = "Y"
     customLayerData = {{
     string pock_buildTime = "2026-11-19 0:00:00.0 +00:00:00"
-    string olsyn_builder = "usd-toolbox"
-    string olsyn_builderVersion = "0.1.3"
-    string olsyn_manifestJson = {_usd_string(manifest)}
+    string pock_builder = "usd-toolbox"
+    string pock_builderVersion = "0.1.3"
+    string pock_manifestJson = {_usd_string(manifest)}
     string pock_manifestSha256 = "{hashlib.sha256(manifest.encode()).hexdigest()}"
 }}
 )

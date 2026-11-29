@@ -91,13 +91,13 @@ derivative records `preview: "none"` and a `note`.
 | LAS/LAZ | thumbnail + preview (top-down, colour or height), metadata (points, bounds, CRS) | laspy, lazrs |
 | video (mp4/mov/mkv/webm/avi/mpeg/…) | thumbnail, poster (1280 px, a second in), metadata (width, height, codec, duration); read from a presigned URL, so only what ffmpeg needs is fetched | ffmpeg, **image only** |
 | E57 | metadata from the XML section (scans, points, bounds, CRS); thumbnail + preview | points: pye57, **image only** |
-| Revit (RVT/RFA), USD (usd/usda/usdc/usdz), glTF (glb/gltf) | thumbnail + preview (isometric render; a big Revit project's stored picture), metadata (title, size, levels, materials, counts; family category and parameters; project info), search text, and `model`: a GLB copy of USD files and Revit families and projects (quantized; projects up to 1,500 elements, one node per element) for the 3D viewer | rosetta's WASI component, run by wasmtime (`DRIVE_WORKER_ROSETTA_WASM`; the image copies it from `ghcr.io/geyervalmont/olsyn-rosetta-wasm`, `scripts/rosetta.sh` locally) |
+| Revit (RVT/RFA), USD (usd/usda/usdc/usdz), glTF (glb/gltf) | thumbnail + preview (isometric render; a big Revit project's stored picture), metadata (title, size, levels, materials, counts; family category and parameters; project info), search text, and `model`: a GLB copy of USD files and Revit families and projects (quantized; projects up to 1,500 elements, one node per element) for the 3D viewer | rosetta's WASI component, run by wasmtime (`DRIVE_WORKER_ROSETTA_WASM`; the image copies it from `ghcr.io/pock-sh/rosetta-wasm`, `scripts/rosetta.sh` locally) |
 
 "Image only" converters are installed by `worker/Dockerfile` (`uv sync --extra aec`,
 LibreDWG built from source), not in a laptop `uv sync`. Without them those
 files get metadata and `note: "… needs …"`.
 
-Models go through [rosetta](https://github.com/Nano112/olsyn-rosetta)
+Models go through [rosetta](https://github.com/pock-sh/rosetta)
 (`preview/model.py`, host vendored as `preview/rosetta_host.py`) in two calls,
 so a slow file still gets its pictures: first the images and quick metadata,
 then full metadata, the search text and the GLB. That child has no `RLIMIT_AS`

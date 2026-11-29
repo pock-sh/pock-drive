@@ -1,7 +1,7 @@
 // Main-thread client for ./worker.js: the same calls as `Rosetta`, run in a
 // module Web Worker so large parses do not block the page.
 //
-//   import { RosettaWorker } from "@olsyn/rosetta/worker-client";
+//   import { RosettaWorker } from "@pock-sh/rosetta/worker-client";
 //   const rosetta = await RosettaWorker.create();
 //   const [thumb] = await rosetta.derive(file, { tasks: [{ op: "thumbnail", request: {} }] });
 //   img.src = URL.createObjectURL(new Blob([thumb.bytes], { type: thumb.mime }));

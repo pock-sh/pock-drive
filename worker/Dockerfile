@@ -3,7 +3,7 @@
 #   docker build -f worker/Dockerfile .
 FROM ghcr.io/astral-sh/uv:0.9.5 AS uv
 
-# rosetta's WASI component (Nano112/olsyn-rosetta): Revit, USD and glTF
+# rosetta's WASI component (pock-sh/rosetta): Revit, USD and glTF
 # previews. A scratch image holding /rosetta_component.wasm, pinned by digest;
 # the worker precompiles it on first use (preview.rosetta_component).
 ARG ROSETTA_IMAGE=alpine:3.22

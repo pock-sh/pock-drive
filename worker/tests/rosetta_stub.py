@@ -25,7 +25,7 @@ A source with a line ``# scenario: {...}`` gets that scenario:
 
 Without one the stub emulates rosetta 519ec66 on a usd-toolbox material
 package (a usdz, or a usda with its textures/ beside it; see
-test_material_component.package): no ``olsyn_manifestJson`` is
+test_material_component.package): no ``pock_manifestJson`` is
 ``operation.unsupported`` (missing required input `customLayerData`), a
 texture tier not in the package is ``operation.unsupported`` (missing
 required input `textures/<sha>.<ext>`), several materials are
@@ -56,7 +56,7 @@ from drive_worker.transforms import rosetta
 # textured, produce them.
 SLOTS = (("glossiness.png", ("specular_roughness",)), ("bump.png", ("normal", "height", "bump")),
          ("cutout.png", ("opacity",)))
-NOT_A_PACKAGE = "materialExport reads usd-toolbox material packages (usdz or usda with olsyn_manifestJson): "
+NOT_A_PACKAGE = "materialExport reads usd-toolbox material packages (usdz or usda with pock_manifestJson): "
 
 
 def entry(name, data):
@@ -177,7 +177,7 @@ class FakeRosetta:
 
             def read(name):
                 return (source.parent / name).read_bytes()
-        found = re.search(r'string olsyn_manifestJson = "((?:[^"\\]|\\.)*)"', text)
+        found = re.search(r'string pock_manifestJson = "((?:[^"\\]|\\.)*)"', text)
         if not found:
             return ("operation.unsupported", NOT_A_PACKAGE + "missing required input `customLayerData`"), None
         materials = json.loads(json.loads('"' + found.group(1) + '"'))["materials"]

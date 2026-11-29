@@ -1,4 +1,4 @@
-// A library material package's manifest (`customLayerData.olsyn_manifestJson` in its root layer, lib/materialPackage.ts):
+// A library material package's manifest (`customLayerData.pock_manifestJson` in its root layer, lib/materialPackage.ts):
 // each material's OpenPBR inputs as constants or textures in resolution tiers, its tile size, and the choices the
 // material previewer makes from them. Pure; loaded with the previewer (Preview only needs lib/materialPackage.ts).
 
@@ -88,9 +88,9 @@ const HASH = /^[A-Za-z0-9_-]{1,128}$/
 const EXTENSION = /^[A-Za-z0-9]{1,8}$/
 const MEDIA_TYPE = /^image\/(png|jpeg|webp|avif)$/
 
-/** The layer's manifest (customLayerData.olsyn_manifestJson), checked and copied into the shape this preview reads. */
+/** The layer's manifest (customLayerData.pock_manifestJson), checked and copied into the shape this preview reads. */
 export function parseManifest(layer: string): Manifest {
-  const raw = usdStringValue(layer, 'olsyn_manifestJson')
+  const raw = usdStringValue(layer, 'pock_manifestJson')
   if (raw === null) throw new PackageError('package.no_manifest', 'This package has no material manifest.')
   let json: unknown
   try {
@@ -192,9 +192,9 @@ function cleanInput(v: unknown): ManifestInput | null {
   }
 }
 
-/** A material's tile size from the layer's own `customData.olsyn_tiling` (the manifest's, when it has none). */
+/** A material's tile size from the layer's own `customData.pock_tiling` (the manifest's, when it has none). */
 export function layerTiling(layer: string): Tiling | null {
-  const raw = usdStringValue(layer, 'olsyn_tiling')
+  const raw = usdStringValue(layer, 'pock_tiling')
   if (raw === null) return null
   try {
     return validTiling(JSON.parse(raw))

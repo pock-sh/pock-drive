@@ -879,15 +879,15 @@ def test_subdivision_surfaces_are_drawn_as_their_cage(tmp_path):
 
 @needs_rosetta
 def test_model_glb_copy_leaves_out_tags_written_in_the_source(tmp_path):
-    # Rosetta carries a source's own olsyn:tags into its output unless told
+    # Rosetta carries a source's own pock:tags into its output unless told
     # otherwise; the copy is open to public links, where tags are never shown.
-    tagged = CUBE_USDA.replace(b'def Mesh "Box"\n{', b'def Mesh "Box" (\n    customData = {\n        string[] "olsyn:tags" = ["model.secret:internal-only"]\n    }\n)\n{')
+    tagged = CUBE_USDA.replace(b'def Mesh "Box"\n{', b'def Mesh "Box" (\n    customData = {\n        string[] "pock:tags" = ["model.secret:internal-only"]\n    }\n)\n{')
     assert tagged != CUBE_USDA
     o = build("model", tagged, tmp_path, name="box.usda", rosetta=ROSETTA, model_max_bytes=1 << 20)
     assert "model" in [f["kind"] for f in o.files], (o.files, o.note)
     with open(o.path("model.glb"), "rb") as fh:
         data = fh.read()
-    assert data[:4] == b"glTF" and b"internal-only" not in data and b"olsyn:tags" not in data
+    assert data[:4] == b"glTF" and b"internal-only" not in data and b"pock:tags" not in data
 
 
 @needs_rosetta

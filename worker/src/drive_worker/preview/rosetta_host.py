@@ -22,7 +22,7 @@ cap and a wall-clock deadline, and no filesystem, network or environment.
 A trap (deadline, memory cap, or a Rust panic, which aborts on wasm32) raises
 ``RosettaTrap``; the store is discarded, the worker keeps running.
 
-Vendored from Nano112/olsyn-rosetta hosts/python/rosetta_host.py at ab9f15d.
+Vendored from pock-sh/rosetta hosts/python/rosetta_host.py at ab9f15d.
 Drive change: a ``.cwasm`` path loads a component precompiled by
 ``precompile`` (done once at image build), since the worker's root
 filesystem is read-only and every preview child would otherwise compile it.
@@ -38,7 +38,7 @@ from typing import Any, Optional
 import wasmtime
 import wasmtime.component as wc
 
-INTERFACE = "olsyn:rosetta/engine@1.0.0"
+INTERFACE = "pock:rosetta/engine@1.0.0"
 EPOCH_TICK_S = 0.05
 
 

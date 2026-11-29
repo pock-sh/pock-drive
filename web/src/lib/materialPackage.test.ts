@@ -42,8 +42,8 @@ describe('the USD string literal', () => {
 
   it('finds a string value by key', () => {
     const layer = packageLayer()
-    expect(JSON.parse(usdStringValue(layer, 'olsyn_manifestJson')!)).toEqual(sampleManifest())
-    expect(usdStringValue(layer, 'olsyn_builder')).toBe('usd-toolbox')
+    expect(JSON.parse(usdStringValue(layer, 'pock_manifestJson')!)).toEqual(sampleManifest())
+    expect(usdStringValue(layer, 'pock_builder')).toBe('usd-toolbox')
     expect(usdStringValue(layer, 'nope')).toBeNull()
   })
 })
@@ -70,9 +70,9 @@ describe('the manifest', () => {
 
   it('says plainly what’s wrong with a bad manifest', () => {
     expect(() => parseManifest('#usda 1.0\n')).toThrow(/no material manifest/)
-    expect(() => parseManifest(`string olsyn_manifestJson = ${usdQuote('{not json')}`)).toThrow(/isn’t valid JSON/)
-    expect(() => parseManifest(`string olsyn_manifestJson = ${usdQuote('{"materials":[]}')}`)).toThrow(/lists no materials/)
-    expect(() => parseManifest(`string olsyn_manifestJson = ${usdQuote('{"x":1}')}`)).toThrow(/no materials list/)
+    expect(() => parseManifest(`string pock_manifestJson = ${usdQuote('{not json')}`)).toThrow(/isn’t valid JSON/)
+    expect(() => parseManifest(`string pock_manifestJson = ${usdQuote('{"materials":[]}')}`)).toThrow(/lists no materials/)
+    expect(() => parseManifest(`string pock_manifestJson = ${usdQuote('{"x":1}')}`)).toThrow(/no materials list/)
   })
 
   it('maps OpenPBR inputs to the preview’s slots, with colour space, channel and normal convention', () => {

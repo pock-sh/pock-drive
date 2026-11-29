@@ -1,6 +1,6 @@
 // rosetta.v1 for JavaScript (browsers, Web Workers, Node).
 //
-//   import { Rosetta } from "@olsyn/rosetta";
+//   import { Rosetta } from "@pock-sh/rosetta";
 //   const rosetta = await Rosetta.load();                // or Rosetta.load(coreWasmUrl)
 //   const outputs = await rosetta.derive(bytes, { tasks: [{ op: "thumbnail", request: {} }] });
 //   const doc = await rosetta.open(bytes, { name: "chair.rfa" });
@@ -19,7 +19,7 @@
 // Calls are synchronous inside the instance: run large parses in a Web Worker
 // (see ./worker.js and ./worker-client.js) so they do not block the page.
 
-const INTERFACE = "olsyn:rosetta/engine@1.0.0";
+const INTERFACE = "pock:rosetta/engine@1.0.0";
 import { unpackSceneChunk } from "./scene-data.js";
 const isNode = typeof process !== "undefined" && !!process.versions?.node;
 
@@ -598,7 +598,7 @@ export class RosettaDocument {
   }
   /**
    * rosetta.prims.v1: one page of composed USD prims with their authored
-   * properties, e.g. `{root: "/Project", where: {attributePrefix: ["olsyn:"]}}`.
+   * properties, e.g. `{root: "/Project", where: {attributePrefix: ["pock:"]}}`.
    * Pass `nextPage.after` back as `page.after` for the next page.
    */
   prims(request = {}) {

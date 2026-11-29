@@ -1,4 +1,4 @@
-"""3D models and Revit files through rosetta (Nano112/olsyn-rosetta): Revit
+"""3D models and Revit files through rosetta (pock-sh/rosetta): Revit
 projects (.rvt) and families (.rfa), USD (.usd/.usda/.usdc/.usdz) and glTF
 (.glb/.gltf). One sandboxed WASI component gives the thumbnail, the preview,
 metadata, a text summary for search and, for formats a browser can't open, a
@@ -54,7 +54,7 @@ MAX_RENDER_TRIANGLES = 5_000_000
 VIEWER = {"detail": "viewer"}
 # The empty tag list: the copy is what people on a public link open, and they
 # never see tags, so tags written inside the source are left out of it.
-CONVERT = {"target": "glb", "allowPartial": True, "glb": {"quantize": True}, "metadata": {"olsyn:tags": []}, **VIEWER}
+CONVERT = {"target": "glb", "allowPartial": True, "glb": {"quantize": True}, "metadata": {"pock:tags": []}, **VIEWER}
 # Warnings that don't mean anything was left out: a subdivision cage has its
 # own row, and every composed USD scene says it was composed.
 NOT_PARTIAL = {"usd.subdivision_cage", "usd.composed_projection"}

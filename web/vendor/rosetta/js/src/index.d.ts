@@ -1,9 +1,9 @@
-// Types for @olsyn/rosetta. Request types mirror the JSON Schemas in
+// Types for @pock-sh/rosetta. Request types mirror the JSON Schemas in
 // ../../schemas (rosetta.open.v1, rosetta.requests.v1, rosetta.derive.v1);
 // requests are strict, so unknown fields are refused with `request.invalid`.
 // Results are typed loosely: their schemas grow additively within v1, so
 // consumers must ignore unknown fields. The raw component bindings that jco
-// generates are in ../dist/component/interfaces/olsyn-rosetta-engine.d.ts.
+// generates are in ../dist/component/interfaces/pock-rosetta-engine.d.ts.
 
 export type Format = "rvt" | "rfa" | "usda" | "usdc" | "usdz" | "glb" | "gltf";
 export type Tier = "quick" | "full";
@@ -148,21 +148,21 @@ export interface ConvertRequest {
   /** Cameras in a GLB (target glb; USD targets keep every camera). */
   cameras?: CameraOptions;
   /**
-   * Olsyn drive tags carried into the file and read back (glb, usd, usda, usdz).
-   * The list replaces any tags in the source; `{"olsyn:tags": []}` removes them.
+   * Pock drive tags carried into the file and read back (glb, usd, usda, usdz).
+   * The list replaces any tags in the source; `{"pock:tags": []}` removes them.
    * Omitted or `{}` (no tag instruction): the source's own tags pass through,
    * except that `glb.stripExtras` removes them with the other extras.
    */
-  metadata?: OlsynMetadata;
+  metadata?: PockMetadata;
 }
 
 /**
- * Olsyn drive metadata. Entries are `name` or `name:value` (split on the first
+ * Pock drive metadata. Entries are `name` or `name:value` (split on the first
  * colon; name 1..120 characters, value 1..200), at most 100, duplicates allowed,
  * order kept. Any violation (unknown keys included) refuses the whole job with
  * `metadata.invalid`; nothing is trimmed, case-folded or de-duplicated.
- * USD: default prim `customData["olsyn:tags"]`; GLB: `scenes[scene].extras["olsyn:tags"]`;
- * RFA: family Text parameter "Olsyn Tags" (each entry `\` -> `\\` then `;` -> `\;`, joined with "; ").
+ * USD: default prim `customData["pock:tags"]`; GLB: `scenes[scene].extras["pock:tags"]`;
+ * RFA: family Text parameter "Pock Tags" (each entry `\` -> `\\` then `;` -> `\;`, joined with "; ").
  */
 /**
  * Drive tags: each `name` or `name:value` (split on the first `:`). Names are
@@ -171,19 +171,19 @@ export interface ConvertRequest {
  * points, no surrounding whitespace, no control characters. At most 100
  * entries; duplicates and order kept. Anything else fails `metadata.invalid`.
  */
-export interface OlsynMetadata {
-  "olsyn:tags"?: string[];
+export interface PockMetadata {
+  "pock:tags"?: string[];
 }
 
 /** What a file report says about carried metadata, read back from the written bytes. */
-export interface OlsynMetadataReport {
-  "olsyn:tags"?: { count: number; location: string | null; value?: string | null; readback: "matched" | "absent" | "pending"; from?: "request" | "source" };
+export interface PockMetadataReport {
+  "pock:tags"?: { count: number; location: string | null; value?: string | null; readback: "matched" | "absent" | "pending"; from?: "request" | "source" };
 }
 
 /** Cameras in a converted GLB. */
 export interface CameraOptions {
   /**
-   * Also export cameras whose `olsyn:placement` is `unplaced`. By default they
+   * Also export cameras whose `pock:placement` is `unplaced`. By default they
    * are left out with a `convert.cameras_unplaced` warning; metadata and
    * prims always list every camera.
    */
@@ -289,7 +289,7 @@ export interface PrimsRequest {
   /** Subtree root, included. Default "/". */
   root?: string;
   where?: {
-    /** Any of these property-name prefixes, e.g. ["olsyn:", "cesium:"]; only those properties are returned. */
+    /** Any of these property-name prefixes, e.g. ["pock:", "cesium:"]; only those properties are returned. */
     attributePrefix?: string | string[];
     /** Any of these prim types ("" = typeless). */
     typeName?: string | string[];
@@ -530,7 +530,7 @@ export interface FileReport {
   /** Revit projects: included/refused/missing counts, reasons, budgets. */
   coverage?: { complete: boolean; incomplete: string[]; summary: { included: number; refused: number; missing: number }; [k: string]: unknown };
   /** Present when tags were carried: requested (`from: "request"`) or the source's own (`from: "source"`). */
-  metadata?: OlsynMetadataReport;
+  metadata?: PockMetadataReport;
   sourceSha256: string;
   cacheKey: string;
   diagnostics: Diagnostic[];
@@ -690,15 +690,15 @@ export interface RfaBuildReport extends Record<string, unknown> {
   revitVersion?: RevitVersion;
   /** Saving build recorded in a Revit 2024 file, e.g. "20221216_1515(x64)"; absent for 2027. */
   revitBuild?: string;
-  /** Present when tags are carried (options.metadata lists olsyn:tags, or the source's own pass through: `from`); readback "matched" once the delivered file reads back exactly. */
-  metadata?: OlsynMetadataReport;
+  /** Present when tags are carried (options.metadata lists pock:tags, or the source's own pass through: `from`); readback "matched" once the delivered file reads back exactly. */
+  metadata?: PockMetadataReport;
 }
 /** Revit version an RFA opens in: "2027" (Revit 2027.2) or "2024" (every Revit 2024 update). rfaBuild defaults to "2027". */
 export type RevitVersion = "2024" | "2027";
 export class Rosetta {
   rfaPlan(source: Uint8Array | ArrayBuffer | {entry: string; files: SourceFiles}, options?: {revitLimits?: "refuse" | "apply"; extrusions?: "auto" | "off"; name?: string; familyName?: string; category?: "Furniture" | "Casework" | "GenericModels"; typeName?: string; identity?: RfaIdentity; organize?: OrganizeRfaOptions}): Promise<EditableRfaPlan>;
   /** Native GLB build; refusal throws RosettaError with report and canonical reportBytes. */
-  rfaBuild(source: Uint8Array | ArrayBuffer | {entry: string; files: SourceFiles}, options?: { revitLimits?: "refuse" | "apply"; revitVersion?: RevitVersion; extrusions?: "auto" | "off"; plan?: EditableRfaPlan; name?: string; familyName?: string; seed?: Uint8Array | ArrayBuffer; revit2024Schemas?: Uint8Array | ArrayBuffer; category?: "Furniture" | "Casework" | "GenericModels"; typeName?: string; identity?: { manufacturer?: string; model?: string; description?: string; url?: string; typeComments?: string; keynote?: string; cost?: number }; organize?: OrganizeRfaOptions; metadata?: OlsynMetadata }): Promise<{ bytes: Uint8Array; report: RfaBuildReport; reportBytes: Uint8Array }>;
+  rfaBuild(source: Uint8Array | ArrayBuffer | {entry: string; files: SourceFiles}, options?: { revitLimits?: "refuse" | "apply"; revitVersion?: RevitVersion; extrusions?: "auto" | "off"; plan?: EditableRfaPlan; name?: string; familyName?: string; seed?: Uint8Array | ArrayBuffer; revit2024Schemas?: Uint8Array | ArrayBuffer; category?: "Furniture" | "Casework" | "GenericModels"; typeName?: string; identity?: { manufacturer?: string; model?: string; description?: string; url?: string; typeComments?: string; keynote?: string; cost?: number }; organize?: OrganizeRfaOptions; metadata?: PockMetadata }): Promise<{ bytes: Uint8Array; report: RfaBuildReport; reportBytes: Uint8Array }>;
   /** One typed split -> instancing -> naming -> materials -> placement -> outline -> lint pipeline. */
   organizeRfa(target: RfaSessionTarget, options?: OrganizeRfaOptions): Promise<OrganizedRfaPlan>;
   /** Open an rfabuild reproduction session over an rfa-scene.v1 package (its own instance). */
