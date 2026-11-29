@@ -8,7 +8,11 @@
     &nbsp;·&nbsp;
     <a href="https://drive.pock.sh/app"><strong>Online Client</strong></a>
     &nbsp;·&nbsp;
+    <a href="https://drive.pock.sh/drop"><strong>P2P Drop</strong></a>
+    &nbsp;·&nbsp;
     <a href="https://drive.pock.sh/try"><strong>Browser Sandbox</strong></a>
+    &nbsp;·&nbsp;
+    <a href="docs/cli.md">CLI Docs</a>
     &nbsp;·&nbsp;
     <a href="docs/api.md">API Docs</a>
     &nbsp;·&nbsp;
@@ -29,8 +33,12 @@
 Run the interactive **Lite Setup Wizard** to choose your install target, set your Drive name, logo, and starter theme, optionally mount an existing folder live, register a native OS background service, and enable signed automatic updates:
 
 ```bash
-# macOS / Linux
+# macOS / Linux (interactive installer)
 curl -fsSL https://drive.pock.sh | bash
+
+# Homebrew (macOS / Linux)
+brew install pock-sh/tap/pockd        # standalone CLI + P2P + terminal previews
+brew install pock-sh/tap/pock-drive   # self-hosted server + Web UI
 ```
 
 ```powershell
@@ -38,7 +46,7 @@ curl -fsSL https://drive.pock.sh | bash
 irm https://drive.pock.sh | iex
 ```
 
-> Or try Pock Drive immediately in your browser at **[drive.pock.sh/app](https://drive.pock.sh/app)** (connect to any self-hosted server, or launch the zero-server local browser sandbox at **[drive.pock.sh/try](https://drive.pock.sh/try)**).
+> Or jump straight in from your browser: **[drive.pock.sh/app](https://drive.pock.sh/app)** (connect to any server), **[drive.pock.sh/drop](https://drive.pock.sh/drop)** (zero-login encrypted P2P transfer), or **[drive.pock.sh/try](https://drive.pock.sh/try)** (100% local WASM sandbox).
 
 ### Modular Install Targets
 
@@ -87,6 +95,8 @@ Every server includes the built-in Web UI and `/s/*` share pages by default (`DR
 
 ## Key Features
 
+- **Zero-Auth Post-Quantum P2P Drops (`pockd send` ↔ `drive.pock.sh/drop`):** End-to-end encrypted terminal-to-terminal (`X-Wing ML-KEM-768 + X25519` + `XChaCha20-Poly1305`) and terminal-to-browser (`P-256 AES-256-GCM`) transfers with automatic LAN direct TCP upgrade, offline `--lan` UDP discovery, streaming folders & stdin pipes, terminal QR codes, pre-transfer destination prompts, durable room reconnect across IP switches (`DropRelay` Durable Object), cryptographic prefix-diff resume verification, and `--keep-open` multi-receiver hosting.
+- **Rich Terminal & Remote Previews (`pockd preview` & `pockd://`):** Zero-auth Kitty Graphics (`APC G`), iTerm2 (`OSC 1337`), `tmux` DCS passthrough, and truecolor half-block (`▀`) image previews—plus multi-image `--grid` contact-sheet mosaics, flicker-free `--watch` live walls (`CSI ? 2026`), Rex split-pane reuse (`--rex`), and a native macOS `pockd://` URI handler (`pockd install-url-handler`) for clicking remote or P2P links straight into Preview.
 - **Native GPU UI Everywhere:** Built in Rust with GPUI — compiles to native macOS Metal, Linux Vulkan, Windows, and WebGPU WASM from one codebase (`ui/`).
 - **Cinema Video Player:** Native macOS `AVPlayerLayer` and interactive Web player with custom HUD, subtitle tracks, playback speed, auto-resume, Up Next, and full keyboard shortcuts (`Space`, `J`/`K`/`L`, `←`/`→`, `F`, `M`).
 - **Live Host-Folder Passthrough:** Browse existing disks and media libraries directly (`DRIVE_HOST_MOUNTS="Studio=/Volumes/Media"`) without duplicating terabytes into blob storage.
@@ -99,33 +109,41 @@ Every server includes the built-in Web UI and `/s/*` share pages by default (`DR
 
 ## `pockd` CLI
 
-A fast, standalone Go CLI (`api/cmd/pockd` — full guide in [docs/cli.md](docs/cli.md)) for scripting, CI pipelines, and terminal power users — included automatically with `install.sh` / `install.ps1` or standalone via `--cli`.
+A fast, standalone Go CLI (`api/cmd/pockd` — full guide in [docs/cli.md](docs/cli.md)) for P2P drops, terminal previews, scripting, and Drive management — install via `brew install pock-sh/tap/pockd` or `curl -fsSL https://drive.pock.sh | bash -s -- --cli --yes`.
 
 ```bash
+# Zero-auth Post-Quantum P2P transfers (no account or login required!)
+pockd send ./4k-master.mov               # CLI code + pockd://drop/... + drive.pock.sh/drop/... + QR
+pockd send --keep-open ./release-dir/    # stream folder (tar.gz) to multiple receivers
+pockd send --lan ./archive.tar           # offline LAN discovery + direct TCP (zero internet)
+pockd receive 742-amber-fox              # prompts for destination; resumes cleanly across IP drops
+
+# Zero-auth inline Kitty Graphics previews, live mosaic walls & clickable pockd:// URIs
+pockd preview ./screenshot.png                       # Kitty Graphics / iTerm2 / half-block auto-detect
+pockd preview --grid 3 ./shots/                      # stitch N screenshots into a labeled contact sheet
+pockd preview --watch 1s --rex ./shots/              # live zero-flicker wall in a Rex split pane
+pockd preview --open ./screenshot.png                # open directly in native macOS Preview
+pockd install-url-handler                            # register macOS pockd:// click-to-preview app
+pockd open-uri "pockd://rex/host/tmp/render.png"     # pull remote file (or pockd://drop/<code>) & open
+
 # Sign in via Touch ID / Passkey browser handoff (or --user / --password / --token)
 pockd login https://drive.example.com --name home
 
-# Browse, inspect, and transfer files (resumable multipart + progress bars)
+# Browse, edit, sync, mount & encrypt (resumable multipart + progress sparklines)
+pockd ui                                 # split-pane TUI (Kitty Graphics, CSI-u, mouse, drag-and-drop)
 pockd ls /
-pockd tree /Projects --depth 2
+pockd edit /notes/roadmap.md             # edit in $EDITOR, auto-uploads new version on save
 pockd put ./release.tar.gz /Backups/
 pockd get -r /Projects/Assets ./local-assets
-pockd cat /notes.md
-
-# Rsync-style folder sync, zero-auth public links, zero-auth P2P (X-Wing PQ-E2EE) & TUI
 pockd sync ./photos remote:/Photos --delete --concurrency 6 --bwlimit 20MB
-pockd get https://drive.example.com/s/demo --password secret
-pockd send ./4k-master.mov               # prints short code, no login needed
-pockd receive 742-amber-fox              # LAN direct TCP or blind relay, resumable
-pockd ui                                 # interactive split-pane explorer & search TUI
+pockd mount                              # mount Drive natively into Finder / Linux gio / WebDAV
+pockd vault init /private/Secrets        # client-side zero-knowledge POCKVLT v1 encrypted folder
 
-# Hybrid search, tags, share links, and yt-dlp server downloads
+# Hybrid search, semantic Q&A, tags, share links, yt-dlp grabs & Smart Auto-Update
 pockd search "architecture review"
-pockd tag /Projects/spec.pdf reviewed -draft
+pockd ask /Projects/Spec "What is the minimum clearance?"
 pockd share /Projects/demo.mp4 --expires 7d --slug demo --copy
 pockd grab "https://youtube.com/watch?v=..." /Media --audio
-
-# Server health, Smart Auto-Update, JSON output & shell completions
 pockd status
 pockd update --server --auto on --channel nightly --idle on
 pockd completion zsh > "${fpath[1]}/_pockd"
@@ -140,7 +158,7 @@ Shared wire formats in [`pock-sh/pock-crypto-core`](https://github.com/pock-sh/p
 | Subsystem | Primitives | Guarantee |
 | --- | --- | --- |
 | **Server Identity & Federation** | `Ed25519`, `SHA-256` | Unforgeable `pock_srv_...` IDs; every peer API call and SSO assertion is signed and verified. |
-| **Direct P2P Drops** | `X-Wing (ML-KEM-768 + X25519)`, `XChaCha20-Poly1305` | Post-quantum forward secrecy over WebRTC DataChannels with chunk-index AAD binding. |
+| **Direct P2P Drops** | `X-Wing (ML-KEM-768 + X25519)`, `XChaCha20-Poly1305` / `P-256 AES-256-GCM` | Post-quantum forward secrecy over direct LAN TCP, blind relay, or browser `/drop` with chunk-index AAD binding and `resume_prefix_sha256` diff verification on reconnect. |
 | **Mutual Backups** | `HKDF-SHA256`, `POCKBKP v1` | Peer hosts store blind ciphertext with path-bound AAD preventing swaps or silent corruption. |
 | **Personal Vault Folders** | `POCKVLT v1`, client RAM KDF | Passphrases and keys stay in client RAM; servers store only authenticated ciphertext. |
 | **Hardware Auth** | `WebAuthn ES256 / Ed25519`, `Argon2id` | Touch ID &amp; YubiKey verification with sign-counter rollback detection. |
@@ -202,10 +220,10 @@ pock-drive admin list
 
 | Path | Role |
 | --- | --- |
-| `api/` | Go backend (`drive-api`), SQLite/Postgres/S3 storage, host mounts, federation, OS service manager, self-updater, and browser `drive-api-wasm` |
+| `api/` | Go backend (`drive-api`), standalone CLI (`cmd/pockd`), SQLite/Postgres/S3 storage, host mounts, federation, P2P relay, OS service manager, self-updater, and browser `drive-api-wasm` |
 | `ui/` | Rust GPUI workspace (`pock-app`, `pock-ui`, `pock-api`) compiling to native desktop (`pock-desktop`) and WebGPU WASM (`dist-app`) |
 | `pock-worker/` | Unified TypeScript/Bun compute worker (`ffmpeg`, `yt-dlp`, Whisper, embeddings, plugins) |
-| `site/` | [`drive.pock.sh`](https://drive.pock.sh) Cloudflare Worker hosting the landing page, `/app` online client, `/install.sh`, `/install.ps1`, and `/appcast.xml` |
+| `site/` | [`drive.pock.sh`](https://drive.pock.sh) Cloudflare Worker hosting the landing page, `/app` online client, `/drop` browser P2P + `DropRelay` Durable Object, `/install.sh`, `/install.ps1`, and `/appcast.xml` |
 | `deploy/` | Dockerfiles, `docker-compose.yml`, Cloudflare Edge bundle (`deploy/cloudflare/`), and Homebrew formulas (`deploy/homebrew/`) |
 | `docs/` | Deep-dive documentation: [CLI](docs/cli.md), [API](docs/api.md), [Plugins](docs/plugins.md), [Federation](docs/federation.md), [P2P Drops](docs/p2p.md), [Transforms](docs/transforms.md) |
 
@@ -214,12 +232,13 @@ pock-drive admin list
 ## Building from Source & Tests
 
 ```bash
-# Build Go server (native + Windows + Browser WASM)
+# Build Go server, standalone pockd CLI, and Browser WASM
 (cd api && go build -o bin/drive-api ./cmd/drive-api)
+(cd api && go build -o bin/pockd ./cmd/pockd)
 (cd api && GOOS=js GOARCH=wasm go build -o /dev/null ./cmd/drive-api-wasm)
 
-# Run Go API tests
-(cd api && go vet ./... && go test ./internal/auth/... ./internal/blob/... ./internal/config/... ./internal/db/...)
+# Run Go API & pockd tests (including P2P fault-injection & reconnect simulation suite)
+(cd api && go vet ./... && go test ./cmd/pockd ./internal/auth/... ./internal/blob/... ./internal/config/... ./internal/db/...)
 
 # Build Rust GPUI WebGPU bundle & native desktop client
 (cd ui && make app)
