@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -135,42 +136,54 @@ func (h *Server) listBackupSnapshots() []BackupSnapshot {
 	return out
 }
 
+// backupSupport says whether snapshot backups work on this server's
+// database: they are a SQLite file copy (VACUUM INTO), so PostgreSQL and a
+// remote libSQL database are backed up with their own tools instead.
+func (h *Server) backupSupport() (bool, string) {
+	if h.S == nil || h.S.DB == nil {
+		return false, "Backups need a database."
+	}
+	switch h.S.DB.Driver() {
+	case "sqlite":
+		return true, ""
+	case "postgres":
+		return false, "Snapshot backups are for SQLite databases. This server runs on PostgreSQL: back it up with pg_dump or your database host's backups."
+	default:
+		return false, "Snapshot backups are for local SQLite databases. This server's database is remote: back it up with its provider's tools."
+	}
+}
+
+// backupRunMu keeps a manual run and the scheduler from snapshotting at once.
+var backupRunMu sync.Mutex
+
 func (h *Server) runSnapshotBackupNow() (*BackupSnapshot, error) {
+	if ok, why := h.backupSupport(); !ok {
+		return nil, &core.Error{Code: core.ErrNotConfigured, Msg: why}
+	}
+	backupRunMu.Lock()
+	defer backupRunMu.Unlock()
 	dir := h.backupsDir()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	dbPath := strings.TrimPrefix(h.Cfg.DatabaseURL, "file:")
-	if i := strings.Index(dbPath, "?"); i >= 0 {
-		dbPath = dbPath[:i]
-	}
-	if dbPath == "" || !strings.HasSuffix(dbPath, ".db") {
-		dbPath = filepath.Join(h.Cfg.DataDir, "pock-drive.db")
-	}
 
-	ts := time.Now().UTC().Format("20060102-150405")
+	ts := time.Now().UTC().Format("20060102-150405.000")
 	name := fmt.Sprintf("pock-snapshot-%s.db.gz", ts)
 	dst := filepath.Join(dir, name)
 	tmp := dst + ".tmp"
 
-	// Create a WAL-consistent online SQLite snapshot via VACUUM INTO before gzipping
+	// A consistent online snapshot (VACUUM INTO), never a copy of the live
+	// file: that can be torn mid-write.
 	snapDB := filepath.Join(dir, fmt.Sprintf(".snap-%s.db", ts))
 	_ = os.Remove(snapDB)
-	vacErr := error(nil)
-	if h.S != nil && h.S.DB != nil {
-		safeEsc := strings.ReplaceAll(snapDB, "'", "''")
-		_, vacErr = h.S.DB.Exec(context.Background(), fmt.Sprintf("VACUUM INTO '%s'", safeEsc))
-	} else {
-		vacErr = fmt.Errorf("no db handle")
+	safeEsc := strings.ReplaceAll(snapDB, "'", "''")
+	if _, err := h.S.DB.Exec(context.Background(), fmt.Sprintf("VACUUM INTO '%s'", safeEsc)); err != nil {
+		_ = os.Remove(snapDB)
+		return nil, fmt.Errorf("snapshot database: %w", err)
 	}
-	readPath := snapDB
-	if vacErr != nil {
-		readPath = dbPath
-	} else {
-		defer os.Remove(snapDB)
-	}
+	defer os.Remove(snapDB)
 
-	srcF, err := os.Open(readPath)
+	srcF, err := os.Open(snapDB)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -241,11 +254,17 @@ func (h *Server) adminListBackups(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, core.ErrForbidden)
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	supported, why := h.backupSupport()
+	out := map[string]any{
 		"config":    h.loadBackupConfig(),
 		"snapshots": h.listBackupSnapshots(),
 		"dir":       h.backupsDir(),
-	})
+		"supported": supported,
+	}
+	if !supported {
+		out["unsupported_reason"] = why
+	}
+	writeJSON(w, 200, out)
 }
 
 func (h *Server) adminUpdateBackupConfig(w http.ResponseWriter, r *http.Request) {
@@ -257,6 +276,10 @@ func (h *Server) adminUpdateBackupConfig(w http.ResponseWriter, r *http.Request)
 	var in BackupConfig
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		h.fail(w, r, core.ErrInvalid)
+		return
+	}
+	if ok, why := h.backupSupport(); !ok && in.Enabled {
+		h.fail(w, r, &core.Error{Code: core.ErrNotConfigured, Msg: why})
 		return
 	}
 	cur := h.loadBackupConfig()
@@ -311,32 +334,51 @@ func (h *Server) adminRunBackup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// StartBackupScheduler runs periodic automated snapshot backups whenever enabled in config.json.
-func (h *Server) StartBackupScheduler(ctx context.Context) {
-	go func() {
-		t := time.NewTicker(30 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				cfg := h.loadBackupConfig()
-				if !cfg.Enabled {
-					continue
-				}
-				due := true
-				if cfg.LastRunAt != "" {
-					if last, err := time.Parse(time.RFC3339, cfg.LastRunAt); err == nil {
-						if time.Since(last) < time.Duration(cfg.IntervalHours)*time.Hour {
-							due = false
-						}
-					}
-				}
-				if due {
-					_, _ = h.runSnapshotBackupNow()
-				}
-			}
+// backupSchedulerTick is how often the scheduler looks whether a backup is due.
+const backupSchedulerTick = 30 * time.Minute
+
+// RunBackupScheduler takes the scheduled snapshot backups (config.json:
+// enabled, every interval_hours) until ctx ends; main runs it with the
+// server's other background loops. A failed run is kept as last_error, the
+// way a manual run's is. On a database snapshots don't support it does
+// nothing (the settings say so).
+func (h *Server) RunBackupScheduler(ctx context.Context) {
+	if ok, _ := h.backupSupport(); !ok {
+		return
+	}
+	first := time.NewTimer(time.Minute)
+	defer first.Stop()
+	t := time.NewTicker(backupSchedulerTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-first.C:
+		case <-t.C:
 		}
-	}()
+		h.runScheduledBackup()
+	}
+}
+
+// runScheduledBackup takes a backup when one is enabled and due.
+func (h *Server) runScheduledBackup() {
+	cfg := h.loadBackupConfig()
+	if !cfg.Enabled {
+		return
+	}
+	if cfg.LastRunAt != "" {
+		if last, err := time.Parse(time.RFC3339, cfg.LastRunAt); err == nil && time.Since(last) < time.Duration(cfg.IntervalHours)*time.Hour {
+			return
+		}
+	}
+	if _, err := h.runSnapshotBackupNow(); err != nil {
+		cfg = h.loadBackupConfig()
+		cfg.LastRunAt = time.Now().UTC().Format(time.RFC3339) // not again before the next interval
+		cfg.LastError = err.Error()
+		_ = h.saveBackupConfig(cfg)
+		if h.Log != nil {
+			h.Log.Warn("scheduled backup failed", "err", err)
+		}
+	}
 }

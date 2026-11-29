@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pock-sh/pock-drive/api/internal/core"
 	"github.com/pock-sh/pock-drive/api/internal/updater"
 )
 
@@ -28,8 +29,31 @@ func (h *Server) trackInFlight(next http.Handler) http.Handler {
 	})
 }
 
+// systemUpdateCheck is the server's version and update state. Only an admin
+// checks for a release (forced or the first check): anyone else reads the
+// state as the last check left it, without its errors or what keeps the
+// server busy, and is refused a forced check.
 func (h *Server) systemUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+	if a := ActorFrom(r.Context()); !a.User.IsAdmin() {
+		if force {
+			h.fail(w, r, &core.Error{Code: core.ErrForbidden, Msg: "only an admin can check for updates"})
+			return
+		}
+		st := updater.Status{
+			CurrentVersion: updater.NormalizeVersion(updater.Version),
+			LatestVersion:  updater.NormalizeVersion(updater.Version),
+			AutoUpdate:     h.Cfg.AutoUpdate,
+			Channel:        h.Cfg.UpdateChannel,
+			Phase:          "idle",
+		}
+		if h.Updater != nil {
+			st = h.Updater.Snapshot(r.Context())
+			st.LastError, st.BusyCount, st.BusyReason = "", 0, ""
+		}
+		writeJSON(w, http.StatusOK, st)
+		return
+	}
 	if h.Updater != nil {
 		if force || h.Updater.Snapshot(r.Context()).CheckedAt == "" {
 			st, _ := h.Updater.CheckNow(r.Context(), force)
