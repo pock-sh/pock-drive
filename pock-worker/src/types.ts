@@ -14,6 +14,8 @@ export interface JobEnvelope {
   params?: Record<string, unknown>;
   snapshot_b64?: string;
   lease_seconds?: number;
+  /** The claim's secret: progress, complete and fail must send it back. */
+  lease_token?: string;
   callback_base?: string;
 }
 

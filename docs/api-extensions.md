@@ -17,7 +17,7 @@ Who may call a route:
   handler or the core function it calls checks the caller's role, as noted per
   route. A few non-admin paths check the role the same way.
 - **Worker**: `/api/worker/v1` takes the `DRIVE_WORKER_TOKEN` bearer secret
-  or the session cookie of an enabled admin.
+  or the session cookie of an enabled admin (checked as any cookie request is).
 - **Anonymous**: routes registered outside those groups; each section says what
   credential, if any, the handler checks itself.
 
@@ -44,9 +44,17 @@ worker job (runtime `worker`) or posts to the plugin's `webhook_url`
 > **Permission:** every route above except the worker upload needs a signed-in
 > caller (session cookie or bearer token); a cookie request other than GET or
 > HEAD must send `X-Drive-Request: 1`, and a read-only token is refused for
-> anything but GET and HEAD (403 "this token is read-only"). There is no admin
-> or capability check. Bindings are drive-wide, not per person: a binding is
-> usable by anyone who can open its scope folder. The worker upload is not
+> anything but GET and HEAD (403 "this token is read-only"). Bindings are
+> drive-wide, not per person. A binding, its runs and its status document are
+> shown only to admins and to people who can open its scope folder (anyone
+> else gets 404, or an empty list); for non-admins, config values whose key
+> looks secret (containing `secret`, `token`, `passw`, `key`, `cookie`,
+> `auth`, `credential`, `private` or `session`) read `"[hidden]"`.
+> Running an action needs the right to add files to the scope folder, as an
+> upload there would (403 otherwise). Plugin routes that run an action answer
+> POST only, and the read-only ones (`_status`, `_web_form`) GET and HEAD
+> only (405 `method_not_allowed` with an `Allow` header otherwise), so every
+> action goes through the `X-Drive-Request` check. The worker upload is not
 > behind any sign-in; its `token` query parameter is the credential.
 
 ### Quick actions
@@ -98,13 +106,15 @@ For runtime `worker` the job's parameters are the input plus `_action`,
 `config`), and it needs the plugin's `required_caps` (default
 `["psychoscript.v1"]`). For runtime `webhook` the drive posts
 `{run_id, binding_id, plugin_id, action_id, scope_path, target_node_id, config, input, upload_url}`
-to `webhook_url` with an `X-Pock-Plugin-Signature` header, waits up to 2
+to `webhook_url` with an `X-Pock-Plugin-Signature` header (hex HMAC-SHA256 of
+`plugin-webhook:<run id>` under the drive's secret), waits up to 2
 minutes, and marks the run failed on a transport error or HTTP 400 and above;
 a JSON answer becomes the run's `result` (with `http_status`).
 
 | Error | When |
 | --- | --- |
-| 404 `not_found` | No binding with that id ("plugin binding not found: …"), or its plugin is gone. |
+| 403 `forbidden` | The caller may not add files to the scope folder (a reader, a sealed folder, a read-only host mount), or the token is read-only. |
+| 404 `not_found` | No binding with that id that the caller can see ("plugin binding not found: …"), or its plugin is gone. |
 | 422 `invalid` | "plugin or binding is disabled". |
 | 422 `invalid` | "binding scope … is unavailable: …": the scope folder doesn't exist, isn't a folder, or the caller can't open it. |
 | 422 `invalid` | "field "…" is required". |
@@ -130,14 +140,19 @@ path relative to the binding (leading and trailing slashes ignored; the bare
 `/api/v1/p/{binding_id}` is path `/`).
 
 - No matching route: 404 `{"error": "not_found", "message": "no API route <METHOD> <path> registered for binding <id>"}`.
-- A route whose `action_id` is `_status` answers 200
+- A route whose `action_id` is `_status` answers GET (and HEAD) with 200
   `{binding: PluginBinding, plugin: {id, name, version, routes}, recent_runs: PluginRun[]}`
   (the newest 15 runs of the binding). It does not check that the binding is
-  enabled or that the caller can open its scope folder.
+  enabled. Only admins and people who can open the scope folder see it, and
+  secret-looking config values are hidden from non-admins as above.
 - Any other route runs its `action_id` exactly as
   [Running an action](#running-an-action) does, with trigger `rest` (a
   `trigger` in the request is ignored), the same input and `wait` rules, and
-  the same answers and errors.
+  the same answers and errors. It answers POST only.
+- A manifest (`POST /api/v1/plugins`) whose route runs an action with a method
+  other than POST, or whose `_status` / `_web_form` route isn't a GET, is 422
+  `invalid`; an empty `method` becomes POST (GET for those two). A route's
+  `kind` must be `api` or `web`.
 - An unknown `binding_id` is 404 `not_found`.
 
 The built-in media downloader registers `/download` (POST, runs `download`)
@@ -151,14 +166,18 @@ and `/status` (GET, `_status`).
 - No matching route: 404 `text/plain` "404 page not found". An unknown
   binding is a JSON 404 `not_found`.
 - A route whose `action_id` is `_web_form` renders a form built from the
-  plugin's first UI action, posting to the binding's `/submit` path.
+  plugin's first UI action, posting to the binding's `/submit` path. The page
+  sends the form with `fetch` and `X-Drive-Request: 1` (form-encoded, the
+  session cookie included) and shows the status from the page it gets back.
 - Any other route runs its action with trigger `web` and waits up to 60 s
   unless `wait` says otherwise, then answers the same page with the run's
   short id, status, saved file name and error. If the run can't be started the
   page shows the error message; the status is 200 either way.
-- The usual sign-in rules apply, so a browser form post signed in with the
-  session cookie is refused (403 "missing X-Drive-Request header"): plain HTML
-  forms can't send that header.
+- The usual sign-in rules apply: a plain HTML form post signed in with the
+  session cookie (one from another site, say) is refused (403 "missing
+  X-Drive-Request header"); the built-in form's own script sends the header.
+- Routes that run an action answer POST only; `_web_form` answers GET and
+  HEAD only (405 otherwise).
 
 The built-in media downloader registers `/` (GET, `_web_form`) and `/submit`
 (POST, runs `download`).
@@ -173,18 +192,31 @@ URL, and as `upload_url` in a webhook payload).
 
 | Parameter | Where | Meaning |
 | --- | --- | --- |
-| `token` | query | Required. Hex HMAC-SHA256 of `plugin-upload:<run id>` under the drive's secret, compared in constant time. The same value is the webhook's `X-Pock-Plugin-Signature`. It doesn't expire and can be used more than once. |
+| `token` | query | Required. `<expiry>.<signature>`: the expiry in Unix seconds (6 hours after the URL was handed out), and the hex HMAC-SHA256, under the drive's secret, of the run id, the id of the person who started the run and the expiry. It works once, and only while the run is `queued` or `running`. |
 | `X-Pock-Filename` | header | The file name, URL-decoded; the `filename` query parameter is used when the header is absent. Only the last path element is kept. Default `download_<first 8 of run id>.mp4`. |
 | `Content-Type` | header | The file's type; guessed from the name when empty. |
 
-- The file goes into the run's scope folder. In a host-mounted folder an
-  existing file with the same name and size is kept (`already_existed: true`);
-  a different size gets a free ` (1)`…` (99)` name. In a managed folder a
-  new file is created, owned by the person who started the run.
+- The file is saved as the person who started the run, once central access
+  control says they may still use the drive, with the checks an upload of
+  theirs gets: the right to add files to the run's scope folder, the seal,
+  folder quotas, and a limit of 16 GiB per file.
+- It goes into the run's scope folder. In a host-mounted folder an existing
+  file with the same name and size is kept (`already_existed: true`); a
+  different size gets a free ` (1)`…` (99)` name. In a managed folder it is
+  saved as a WebDAV PUT would be: a name in use gets a free ` (1)` name, and
+  the new file is that person's.
 - The run's `created_node_id` and `created_filename` are set, and a
   `file.created` event is emitted.
-- 401 `unauthenticated` for a missing or wrong `token`; 404 `not_found` for
-  an unknown run.
+- A refused or failed save writes nothing and leaves the URL usable (while it
+  lasts); a saved file uses it up.
+
+| Error | When |
+| --- | --- |
+| 401 `unauthenticated` | A missing, wrong or altered `token`, a token for another run, an unknown run, or the person who started the run is disabled or no longer allowed by central access control. |
+| 403 `forbidden` / `sealed` | That person may not add files to the folder, or it is sealed. |
+| 410 `upload_expired` | The token has expired, the run has finished, or the URL was already used. |
+| 413 `quota_exceeded` / `request_too_large` | Over a folder quota, or over the 16 GiB limit. |
+| 503 `access_unavailable` | Central access control could not be asked. |
 
 ## Extensions and enrichment
 
@@ -382,7 +414,7 @@ At most 420 files are placed; above that an even sample is taken
 The worker mesh runs extension thumbnails, ad hoc Psychoscript runs and plugin jobs on registered workers. It is separate from the transforms worker, which uses its own job table.
 
 - **Pull workers** (`kind` `native`, `remote`, `browser`; any kind without an `endpoint_url`) register, heartbeat and long-poll `/claim` for work.
-- **Push workers** (`kind` `lambda`, `firecracker` or `webhook` with an `endpoint_url`) are registered by an admin. When a job is queued the server waits about 150 ms, then, if no pull worker has taken it, POSTs the job envelope to the first online push worker whose capabilities match and records its answer.
+- **Push workers** (`kind` `lambda`, `firecracker` or `webhook` with an `endpoint_url`) are registered by an admin (or by a worker, with the limits under **Register** below). When a job is queued the server waits about 150 ms, then, if no pull worker has taken it, POSTs the job envelope to the first online push worker whose capabilities match and records its answer. Redirects are never followed.
 
 A job needs every capability in its `required_caps` (compared case-insensitively). Jobs are offered by `priority` (higher first: interactive thumbnails 90, ad hoc scripts 80, default 50, bulk thumbnail warming 20), then oldest first. Each job has `max_attempts` 3.
 
@@ -391,7 +423,7 @@ A job needs every capability in its `required_caps` (compared case-insensitively
 Routes under `/api/worker/v1` do not use API tokens. The caller must send either:
 
 - `Authorization: Bearer <DRIVE_WORKER_TOKEN>`, compared in constant time (this path is off when the server has no worker token set), or
-- the session cookie of an admin who is not disabled. This path does not ask central access control and does not require `X-Drive-Request: 1`.
+- the session cookie of an admin who is not disabled. It is checked as every cookie request is: `X-Drive-Request: 1` is required (403 "missing X-Drive-Request header" without it) and central access control is asked (401 when it refuses, 503 when it can't be reached).
 
 Anything else is 401 `{"error": "unauthorized", "message": "valid worker token or admin session required"}`. Note the code is `unauthorized` here, not the `unauthenticated` used by `/api/v1`. Bodies are JSON (at most 1 MiB, unknown fields 422 `invalid`).
 
@@ -400,16 +432,16 @@ Anything else is 401 `{"error": "unauthorized", "message": "valid worker token o
 | POST | `/api/worker/v1/register` | `{id?, name?, kind?, capabilities, local_mounts?, slots?, platform?, endpoint_url?, auth_header?}` | 200 WorkerNode |
 | POST | `/api/worker/v1/heartbeat` | `{worker_id, active_jobs, cpu_pct, mem_mb, capabilities?}` | 200 `{status}`: `online` or `paused` |
 | POST | `/api/worker/v1/claim` | `{worker_id, capabilities?, wait_seconds?}` | 200 JobEnvelope, or 204 when there is nothing to do |
-| POST | `/api/worker/v1/jobs/{id}/progress` | `{worker_id, progress, stage?, display_name?}` | 204 |
-| POST | `/api/worker/v1/jobs/{id}/complete` | `{worker_id, result?, logs?, run_ms?}` | 204 |
-| POST | `/api/worker/v1/jobs/{id}/suspend` | `{worker_id, snapshot_b64, logs?}` | 204 |
-| POST | `/api/worker/v1/jobs/{id}/fail` | `{worker_id, error, logs?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/progress` | `{worker_id, lease_token, progress, stage?, display_name?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/complete` | `{worker_id, lease_token, result?, logs?, run_ms?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/suspend` | `{worker_id, lease_token, snapshot_b64, logs?}` | 204 |
+| POST | `/api/worker/v1/jobs/{id}/fail` | `{worker_id, lease_token, error, logs?}` | 204 |
 
-**Register** inserts or updates the worker by `id`. Defaults: a new UUID for `id`, `name` `worker-<first 8 of id>`, `kind` `native`, `slots` 2. Re-registering keeps a `paused` worker paused; otherwise the status becomes `online`. `auth_header` is the `Authorization` value the server sends to a push worker; it is held in memory only, so it is gone after a restart until the worker registers again.
+**Register** inserts or updates the worker by `id`. Defaults: a new UUID for `id`, `name` `worker-<first 8 of id>`, `kind` `native`, `slots` 2. Re-registering keeps a `paused` worker paused; otherwise the status becomes `online`. `auth_header` is the `Authorization` value the server sends to a push worker; it is held in memory only, so it is gone after a restart until the worker registers again (registering without one drops it). An `endpoint_url` must be an `http://` or `https://` URL with a host (422 `invalid` otherwise). One a worker registers here may not be on a loopback, link-local (169.254.0.0/16, the usual cloud metadata address, fe80::/10), unspecified or multicast address, a known metadata address (100.100.100.200, fd00:ec2::254), or one of this server's own addresses (its interfaces, or what its public URL resolves to): a literal such address is 422 `invalid`, and every push re-checks the address actually dialled after DNS, so a name resolving there fails the job. LAN addresses are allowed. An admin who wants such an endpoint registers it through `POST /api/v1/admin/workers/push`; a worker re-registering that id loses the exemption.
 
 **Heartbeat** stores `active_jobs`, `cpu_pct`, `mem_mb` and, when sent, a new `capabilities` list, then answers the worker's status. A paused worker should stop claiming. An unknown `worker_id` is 404 `not_found`.
 
-**Claim** waits up to `wait_seconds` (1 to 25; anything else means 12) for a job the worker can run, then answers 204. It also answers 204 at once for a paused worker, and when the caller goes away. Without `capabilities` the worker's registered list is used. A claim marks the job `running`, adds one to `attempts` and gives a 120-second lease. The `worker_id` need not be registered.
+**Claim** waits up to `wait_seconds` (1 to 25; anything else means 12) for a job the worker can run, then answers 204. It also answers 204 at once for a paused worker, and when the caller goes away. Without `capabilities` the worker's registered list is used. A claim marks the job `running`, adds one to `attempts` and gives a 120-second lease with a new random `lease_token`, answered in the envelope. The `worker_id` need not be registered.
 
 ```jsonc
 // JobEnvelope
@@ -420,16 +452,16 @@ Anything else is 401 `{"error": "unauthorized", "message": "valid worker token o
   "output_key": "…", "output_mime": "image/webp",
   "script": "…", "params": { "width": 512, "format": "webp" },
   "snapshot_b64": "…",          // only when resuming a suspended job
-  "lease_seconds": 120, "callback_base": "https://drive.example.com" }
+  "lease_seconds": 120, "lease_token": "…", "callback_base": "https://drive.example.com" }
 ```
 
-For plugin jobs `output_url` points at `/api/worker/v1/plugin-uploads/{id}?token=…`, `output_mime` is `application/octet-stream` and the lease is at least 600 seconds. That upload route is registered outside this group: the HMAC token in its URL is its only credential, and it does not use the worker token.
+For plugin jobs `output_url` points at `/api/worker/v1/plugin-uploads/{id}?token=…`, `output_mime` is `application/octet-stream` and the lease is at least 600 seconds. That upload route is registered outside this group: the signed, single-use, expiring token in its URL is its only credential (see [Worker plugin uploads](#worker-plugin-uploads)), and it does not use the worker token.
 
-**Progress** clamps `progress` to 0–100 and renews the lease for 120 seconds, but only when the job is `running` and leased to `worker_id`. It answers 204 either way. `stage` and `display_name` update the matching plugin run.
+Progress, complete, suspend and fail are accepted only from the lease holder: the job must be `running`, claimed by `worker_id`, with the `lease_token` of that claim. Anything else (another worker, a missing or old token, a job that is finished, cancelled, or was claimed again after its lease ran out) is 404 `not_found` "no running job with that id is leased to this worker", and changes nothing.
 
-**Complete** marks the job `done` with `progress` 100, stores `result` and `logs`, and adds to the worker's `jobs_completed` and average run time. When `run_ms` is 0 or missing it is measured from the job's start. **Suspend** marks the job `suspended` and stores `snapshot_b64` for a later resume. **Fail** puts the job back in the queue while `attempts` is below `max_attempts`; it is `failed` at once for plugin jobs and for errors containing "unsupported" or "QuickLook produced no thumbnail". Fail on an unknown job is 404 `not_found`; complete and suspend answer 204 whatever the id.
+**Progress** clamps `progress` to 0–100 and renews the lease for 120 seconds. `stage` and `display_name` update the matching plugin run.
 
-Complete, suspend and fail do not check that the job is leased to `worker_id` or that it is still running.
+**Complete** marks the job `done` with `progress` 100, stores `result` and `logs`, and adds to the worker's `jobs_completed` and average run time. When `run_ms` is 0 or missing it is measured from the job's start. **Suspend** marks the job `suspended` and stores `snapshot_b64` for a later resume. **Fail** puts the job back in the queue while `attempts` is below `max_attempts`; it is `failed` at once for plugin jobs and for errors containing "unsupported" or "QuickLook produced no thumbnail".
 
 A `running` job whose lease has passed goes back to `queued` (or to `failed` with `error` "worker lease expired" once attempts are used up) the next time a worker claims or an admin reads the overview.
 
@@ -463,7 +495,7 @@ These routes are in `/api/v1/admin`, so they take a session cookie or bearer tok
 ```
 
 - **Overview:** up to 100 workers, most recently seen first, and the 60 newest jobs. A pull worker not seen for 45 seconds is shown `offline` with `active_jobs` 0 (unless paused); push workers stay `online` until paused. Job counts in `summary` cover all jobs. Jobs carry `params`, `result`, `error` and `logs`, not the script source or snapshot.
-- **Push:** the body is the register body; `kind` defaults to `lambda` and `endpoint_url` is required (422 `invalid`). Only kinds `lambda`, `firecracker` and `webhook` are ever dispatched to. The push worker must answer the envelope with `{status, result, error, logs, snapshot_b64}`: HTTP 300 or above, or `status: "error"`, fails the job; `status: "suspend"` suspends it; anything else completes it.
+- **Push:** the body is the register body; `kind` defaults to `lambda` and `endpoint_url` is required (422 `invalid`; it must be http or https). An endpoint an admin registers may be on any address, this machine included. Only kinds `lambda`, `firecracker` and `webhook` are ever dispatched to. The push worker must answer the envelope with a 2xx and `{status, result, error, logs, snapshot_b64}`: `status: "error"` fails the job; `status: "suspend"` suspends it; anything else completes it. Any other answer (a redirect included: none is followed), a body that isn't JSON, or a transport error fails the job; the details are on the job (admins only), while a plugin run the job belongs to says only that the push worker could not be reached or answered HTTP `<code>`.
 - **Pause and resume** set the worker's status to `paused` or `online`. An unknown id still answers 204.
 - **Run script** queues a `script` job (priority 80) for any worker with `psychoscript.v1`, which is always added to `required_caps`. `name` defaults to `adhoc-script`. An empty `script` is 422 `invalid`.
 - **Retry** puts any job back in the queue with `attempts` 0, whatever its status. **Cancel** marks a `queued`, `running` or `suspended` job `cancelled`; a worker already running it is not told. Both answer 204 for an unknown id.
@@ -474,7 +506,7 @@ These routes are in `/api/v1/admin`, so they take a session cookie or bearer tok
 | --- | --- | --- | --- |
 | POST | `/api/v1/nodes/{id}/warm-thumbnails` | | 200 `{queued, already_cached, total_media}` |
 
-Any signed-in caller who can list the folder (managed or host-mounted). Read-only tokens are refused. `?limit=` caps the jobs queued: default 400, max 1000 (a larger value falls back to 400). It walks the folder's direct children (not subfolders) and, for each file with an extension thumbnail recipe that the caller can read, queues a 512-pixel WebP thumbnail job at priority 20 unless one is already stored. A job already queued or running for the same thumbnail is reused and counts as queued. `total_media` and `already_cached` count only the files looked at before the limit was reached. An id that is not a UUID or not readable is 404 `not_found`; a file is 422 `invalid` "not a folder".
+Any signed-in caller who can list the folder (managed or host-mounted). Read-only tokens are refused. `?limit=` caps the jobs queued: default 400, max 1000 (a larger value falls back to 400). It walks the folder's direct children (not subfolders) and, for each file with an extension thumbnail recipe that the caller can read (generated files are skipped: warming never builds one), queues a 512-pixel WebP thumbnail job at priority 20 unless one is already stored. A job already queued or running for the same thumbnail is reused and counts as queued. `total_media` and `already_cached` count only the files looked at before the limit was reached. An id that is not a UUID or not readable is 404 `not_found`; a file is 422 `invalid` "not a folder".
 
 ## Photos timeline and storage
 

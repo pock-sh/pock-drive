@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -140,7 +141,7 @@ func (h *Server) nodePlugins(w http.ResponseWriter, r *http.Request) {
 func (h *Server) listPluginRuns(w http.ResponseWriter, r *http.Request) {
 	bindingID := strings.TrimSpace(r.URL.Query().Get("binding_id"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	runs, err := h.S.ListPluginRuns(r.Context(), bindingID, limit)
+	runs, err := h.S.PluginRunsFor(r.Context(), ActorFrom(r.Context()), bindingID, limit)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -149,7 +150,7 @@ func (h *Server) listPluginRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) getPluginRun(w http.ResponseWriter, r *http.Request) {
-	run, err := h.S.GetPluginRun(r.Context(), chi.URLParam(r, "id"))
+	run, err := h.S.PluginRunFor(r.Context(), ActorFrom(r.Context()), chi.URLParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -240,6 +241,27 @@ func (h *Server) invokePluginAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, run)
 }
 
+// pluginMethodAllowed answers 405 unless the request uses the method the
+// route's kind of action needs: GET (or HEAD) for the read-only built-ins,
+// POST for anything that runs an action, so that every action is a request
+// the CSRF check covers. It reports whether the request may go on.
+func pluginMethodAllowed(w http.ResponseWriter, r *http.Request, rt *core.PluginRoute) bool {
+	if core.PluginRouteReads(rt.ActionID) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return true
+		}
+		w.Header().Set("Allow", "GET, HEAD")
+	} else {
+		if r.Method == http.MethodPost {
+			return true
+		}
+		w.Header().Set("Allow", "POST")
+	}
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed",
+		"message": "this plugin route answers " + w.Header().Get("Allow") + " only"})
+	return false
+}
+
 func matchPluginRoute(routes []core.PluginRoute, kind, method, subPath string) *core.PluginRoute {
 	norm := "/" + strings.Trim(subPath, "/")
 	for i := range routes {
@@ -276,8 +298,11 @@ func (h *Server) dispatchPluginAPIRoute(w http.ResponseWriter, r *http.Request) 
 		})
 		return
 	}
+	if !pluginMethodAllowed(w, r, rt) {
+		return
+	}
 	if rt.ActionID == "_status" {
-		runs, _ := h.S.ListPluginRuns(r.Context(), bindingID, 15)
+		runs, _ := h.S.PluginRunsFor(r.Context(), a, bindingID, 15)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"binding": binding,
 			"plugin": map[string]any{
@@ -318,6 +343,9 @@ func (h *Server) dispatchPluginWebRoute(w http.ResponseWriter, r *http.Request) 
 	rt := matchPluginRoute(plugin.Routes, "web", r.Method, subPath)
 	if rt == nil {
 		http.NotFound(w, r)
+		return
+	}
+	if !pluginMethodAllowed(w, r, rt) {
 		return
 	}
 	if rt.ActionID == "_web_form" {
@@ -389,15 +417,43 @@ func (h *Server) renderPluginWebForm(w http.ResponseWriter, b *core.PluginBindin
     <div style="font-size:11px;font-family:ui-monospace,monospace;color:#22c55e;text-transform:uppercase;letter-spacing:.08em">Pock Drive Plugin · %s</div>
     <h1 style="margin:6px 0 4px;font-size:20px">%s</h1>
     <div style="font-size:12px;color:#a1a1aa;margin-bottom:16px">Target folder: <code style="color:#e4e4e7">%s</code></div>
-    <form method="POST" action="/p/%s/submit">
+    <form id="plugin-form" method="POST" action="/p/%s/submit">
       %s
       <button type="submit" style="margin-top:14px;width:100%%;padding:10px 16px;border-radius:8px;border:0;background:#22c55e;color:#052e16;font-weight:600;font-size:14px;cursor:pointer">%s</button>
     </form>
-    %s
+    <div id="plugin-status">%s</div>
     <div style="margin-top:16px;padding-top:12px;border-top:1px solid #27272a;font-size:11px;color:#71717a;font-family:ui-monospace,monospace">
       REST: POST /api/v1/p/%s/download
     </div>
   </div>
+<script>
+// Sent with fetch so it carries X-Drive-Request, as every signed-in write
+// must (a plain form post can't, and is refused).
+document.getElementById("plugin-form").addEventListener("submit", async function (ev) {
+  ev.preventDefault();
+  var form = ev.currentTarget, button = form.querySelector("button"), status = document.getElementById("plugin-status");
+  button.disabled = true;
+  try {
+    var resp = await fetch(form.action, {method: "POST", credentials: "same-origin",
+      headers: {"X-Drive-Request": "1", "Content-Type": "application/x-www-form-urlencoded"},
+      body: new URLSearchParams(new FormData(form))});
+    var text = await resp.text(), shown = null;
+    if ((resp.headers.get("Content-Type") || "").indexOf("text/html") === 0) {
+      shown = new DOMParser().parseFromString(text, "text/html").getElementById("plugin-status");
+    }
+    if (shown) {
+      status.innerHTML = shown.innerHTML;
+    } else {
+      var msg = "HTTP " + resp.status;
+      try { msg = JSON.parse(text).message || msg; } catch (e) {}
+      status.textContent = msg;
+    }
+  } catch (e) {
+    status.textContent = String(e);
+  }
+  button.disabled = false;
+});
+</script>
 </body></html>`,
 		html.EscapeString(title), html.EscapeString(p.ID), html.EscapeString(title),
 		html.EscapeString(b.ScopePath), html.EscapeString(b.ID), fieldsHTML.String(),
@@ -407,7 +463,10 @@ func (h *Server) renderPluginWebForm(w http.ResponseWriter, b *core.PluginBindin
 	_, _ = w.Write([]byte(page))
 }
 
-// workerPluginUpload receives deliverable files uploaded by pock-worker via HMAC-signed URL.
+// workerPluginUpload receives the file a plugin run's worker job or webhook
+// made, through the run's signed upload URL (single use, expiring). It is
+// saved as the person who started the run, once central access control
+// says they may still use the drive.
 func (h *Server) workerPluginUpload(w http.ResponseWriter, r *http.Request) {
 	runID := chi.URLParam(r, "id")
 	tok := strings.TrimSpace(r.URL.Query().Get("token"))
@@ -419,7 +478,17 @@ func (h *Server) workerPluginUpload(w http.ResponseWriter, r *http.Request) {
 		rawName = decoded
 	}
 	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
-	meta, err := h.S.IngestPluginUpload(r.Context(), runID, tok, rawName, ct, r.Body)
+	allow := func(ctx context.Context, u *core.User) error {
+		dec, err := h.decide(ctx, u)
+		if err != nil {
+			return &core.Error{Code: core.ErrAccessDown, Msg: "access control is unreachable; try again shortly"}
+		}
+		if !dec.Allowed {
+			return &core.Error{Code: core.ErrUnauthorized, Msg: "the person who started this run can no longer use the drive"}
+		}
+		return h.S.SyncRole(ctx, u, dec.Role)
+	}
+	meta, err := h.S.IngestPluginUpload(r.Context(), runID, tok, rawName, ct, r.ContentLength, r.Body, allow)
 	if err != nil {
 		h.fail(w, r, err)
 		return
