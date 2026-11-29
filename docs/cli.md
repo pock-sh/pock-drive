@@ -228,6 +228,7 @@ pockd ui /Projects
 ```bash
 # Render any local file (zero login!) or Drive image/video/PDF thumbnail inline
 pockd preview ./screenshot.png
+pockd preview --rex ./screenshot.png            # open/reuse right-hand Rex Kitty pane (--focus=false)
 pockd preview /Studio/hero.jpg
 pockd preview /Videos/reel.mp4 --cols 64 --rows 28 --kitty
 pockd preview /Studio/hero.jpg --blocks

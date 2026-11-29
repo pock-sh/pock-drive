@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -56,6 +58,7 @@ func detectImageProtocol() ImageProtocol {
 		os.Getenv("REX_BLOCK") != "" ||
 		strings.Contains(termEnv, "kitty") ||
 		strings.Contains(termEnv, "ghostty") ||
+		strings.Contains(termEnv, "rex") ||
 		strings.Contains(prog, "rex") ||
 		prog == "ghostty" ||
 		prog == "wezterm" ||
@@ -79,9 +82,12 @@ func supportsKittyKeyboard() bool {
 	termEnv := strings.ToLower(os.Getenv("TERM"))
 	prog := strings.ToLower(os.Getenv("TERM_PROGRAM"))
 	return os.Getenv("KITTY_WINDOW_ID") != "" ||
+		os.Getenv("REX_BLOCK") != "" ||
 		strings.Contains(termEnv, "kitty") ||
 		strings.Contains(termEnv, "ghostty") ||
+		strings.Contains(termEnv, "rex") ||
 		strings.Contains(termEnv, "foot") ||
+		strings.Contains(prog, "rex") ||
 		prog == "ghostty" ||
 		prog == "wezterm" ||
 		prog == "kitty"
@@ -469,6 +475,9 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 	maxCols := 56
 	maxRows := 24
 	proto := detectImageProtocol()
+	rexPane := false
+	rexRatio := 42
+	rexAnchor := os.Getenv("REX_BLOCK")
 	var target string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -481,6 +490,18 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 			if i+1 < len(args) {
 				i++
 				fmt.Sscanf(args[i], "%d", &maxRows)
+			}
+		case "--rex", "--rex-split":
+			rexPane = true
+		case "--ratio":
+			if i+1 < len(args) {
+				i++
+				fmt.Sscanf(args[i], "%d", &rexRatio)
+			}
+		case "--block", "-b":
+			if i+1 < len(args) {
+				i++
+				rexAnchor = args[i]
 			}
 		case "--kitty":
 			proto = ProtoKitty
@@ -509,7 +530,10 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 		}
 	}
 	if target == "" {
-		return fmt.Errorf("usage: pockd preview [--cols N] [--rows N] [--kitty|--blocks] <local-file|path|id>")
+		return fmt.Errorf("usage: pockd preview [--rex] [--ratio 42] [--cols N] [--rows N] [--kitty|--blocks] <local-file|path|id>")
+	}
+	if rexPane {
+		return previewInRexSplitPane(ctx, target, rexAnchor, rexRatio, maxCols, maxRows)
 	}
 	var img image.Image
 	var displayName string
@@ -607,6 +631,139 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 		}
 	default:
 		fmt.Printf("  (image preview disabled; %dx%d)\n", b.Dx(), b.Dy())
+	}
+	return nil
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// previewInRexSplitPane opens or reuses a dedicated right-hand Rex terminal split
+// beside anchorBlock (default $REX_BLOCK) with --focus=false and renders the image
+// via Kitty Graphics inside that pane (so TUI agents like Claude Code keep focus).
+func previewInRexSplitPane(ctx context.Context, target, anchorBlock string, ratio, maxCols, maxRows int) error {
+	st, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	if st.IsDir() {
+		return fmt.Errorf("%s is a directory", target)
+	}
+	absPath, err := filepath.Abs(target)
+	if err != nil {
+		absPath = target
+	}
+	homeDir, _ := os.UserHomeDir()
+	rexBin := findExecutable("rex",
+		filepath.Join(homeDir, "Library", "Application Support", "com.superlogical.rex", "RexServer", "Versions", "Current", "Rex Server.app", "Contents", "MacOS", "rex"),
+		"/Applications/Rex.app/Contents/MacOS/rex",
+	)
+	if rexBin == "" {
+		return fmt.Errorf("rex CLI not found in PATH")
+	}
+	if anchorBlock == "" {
+		return fmt.Errorf("REX_BLOCK is not set (pass --block <block-id> or run inside a Rex pane)")
+	}
+	if ratio < 15 || ratio > 80 {
+		ratio = 42
+	}
+
+	pockdBin, err := os.Executable()
+	if err != nil {
+		pockdBin = "pockd"
+	}
+	if resolved, rerr := filepath.EvalSymlinks(pockdBin); rerr == nil {
+		pockdBin = resolved
+	}
+
+	stateDir := previewCacheRoot()
+	_ = os.MkdirAll(stateDir, 0o755)
+	stateFile := filepath.Join(stateDir, "rex-pane-"+sanitizePathSegment(anchorBlock)+".id")
+
+	var previewBlock string
+	reused := false
+	if raw, rerr := os.ReadFile(stateFile); rerr == nil {
+		cand := strings.TrimSpace(string(raw))
+		if cand != "" {
+			// Check whether the previous preview pane is still alive
+			chk := exec.CommandContext(ctx, rexBin, "capture", "-b", cand, "--trim")
+			if chk.Run() == nil {
+				previewBlock = cand
+				reused = true
+			}
+		}
+	}
+
+	if previewBlock == "" {
+		splitArgs := []string{
+			"split",
+			"-b", anchorBlock,
+			"--split=right",
+			"--ratio", strconv.Itoa(ratio),
+			"--focus=false",
+			"--label", "pock-preview",
+			"--json",
+		}
+		out, serr := exec.CommandContext(ctx, rexBin, splitArgs...).CombinedOutput()
+		if serr != nil {
+			return fmt.Errorf("rex split failed: %s (%w)", strings.TrimSpace(string(out)), serr)
+		}
+		var parsed struct {
+			BlockIDs []string `json:"block_ids"`
+			BlockID  string   `json:"block_id"`
+		}
+		if jerr := json.Unmarshal(out, &parsed); jerr != nil {
+			return fmt.Errorf("failed to parse rex split output: %w", jerr)
+		}
+		if len(parsed.BlockIDs) > 0 {
+			previewBlock = parsed.BlockIDs[0]
+		} else {
+			previewBlock = parsed.BlockID
+		}
+		if previewBlock == "" {
+			return fmt.Errorf("rex split did not return a block ID")
+		}
+		_ = os.WriteFile(stateFile, []byte(previewBlock+"\n"), 0o644)
+		// Give the newly spawned shell a moment to initialize its prompt
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+
+	cmdLine := fmt.Sprintf("clear && %s preview --kitty --cols %d --rows %d %s",
+		shellSingleQuote(pockdBin), maxCols, maxRows, shellSingleQuote(absPath))
+	if out, err := exec.CommandContext(ctx, rexBin, "send", "-b", previewBlock, cmdLine).CombinedOutput(); err != nil {
+		return fmt.Errorf("rex send failed: %s (%w)", strings.TrimSpace(string(out)), err)
+	}
+	if out, err := exec.CommandContext(ctx, rexBin, "send-key", "-b", previewBlock, "enter").CombinedOutput(); err != nil {
+		return fmt.Errorf("rex send-key failed: %s (%w)", strings.TrimSpace(string(out)), err)
+	}
+
+	var rexURI string
+	if host, herr := os.Hostname(); herr == nil && host != "" {
+		shortHost := strings.Split(host, ".")[0]
+		rexURI = "pockd://rex/" + shortHost + filepath.ToSlash(absPath)
+	}
+
+	if globalJSON {
+		return printJSON(map[string]any{
+			"ok":     true,
+			"block":  previewBlock,
+			"reused": reused,
+			"path":   absPath,
+			"uri":    rexURI,
+		})
+	}
+	status := "opened"
+	if reused {
+		status = "updated"
+	}
+	fmt.Printf("  %s Preview %s in Rex pane %s\n", cGreen("✓"), status, cBold(previewBlock))
+	if rexURI != "" {
+		fmt.Printf("  %s %s\n", cDim("↗"), osc8Link(rexURI, cCyan(rexURI)))
 	}
 	return nil
 }

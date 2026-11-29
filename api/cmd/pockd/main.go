@@ -191,6 +191,14 @@ func main() {
 	cmd := filtered[0]
 	args := filtered[1:]
 
+	// Allow `-h` / `--help` on any subcommand with zero login required
+	for _, a := range args {
+		if a == "-h" || a == "--help" {
+			printCommandHelp(cmd)
+			return
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -230,7 +238,7 @@ func main() {
 		if cmd == "preview" || cmd == "img" || cmd == "view" {
 			for i := 0; i < len(args); i++ {
 				a := args[i]
-				if a == "--cols" || a == "-w" || a == "--rows" || a == "-H" || a == "--protocol" {
+				if a == "--cols" || a == "-w" || a == "--rows" || a == "-H" || a == "--protocol" || a == "--ratio" || a == "--block" || a == "-b" {
 					i++
 					continue
 				}
@@ -343,6 +351,40 @@ done:
 			fmt.Fprintf(os.Stderr, "%s %s\n", cRed("error:"), err.Error())
 		}
 		os.Exit(1)
+	}
+}
+
+func printCommandHelp(cmd string) {
+	switch cmd {
+	case "preview", "img", "view":
+		fmt.Printf(`%s — Render a local image (zero login) or remote Drive file inline
+
+%s
+  pockd preview [flags] <local-file|drive-path|node-id>
+
+%s
+  --kitty             Force Kitty Graphics Protocol (APC G, f=100)
+  --iterm2            Force iTerm2 Inline Images (OSC 1337)
+  --blocks            Force truecolor Unicode half-block fallback
+  --cols, -w N        Max width in terminal cells (default 56)
+  --rows, -H N        Max height in terminal cells (default 24)
+  --rex               Open/reuse a right-hand Rex split pane (--focus=false)
+  --ratio PCT         Rex split width percentage (default 42)
+  --block, -b ID      Anchor Rex block ID (defaults to $REX_BLOCK)
+`, cBold("pockd preview"), cBold("Usage:"), cBold("Flags:"))
+	case "open-uri":
+		fmt.Printf(`%s — Fetch and open a pockd:// URI locally
+
+%s
+  pockd open-uri [--no-open] [--quicklook] [--inline] <pockd://...>
+
+%s
+  pockd://drop/<code>[?relay=...&lan=1]   Zero-auth P2P receive & open
+  pockd://rex/<host>/<abs-path>           Pull via rex cp / scp & open
+  pockd://file/<profile>/<path>           Download from Drive & open
+`, cBold("pockd open-uri"), cBold("Usage:"), cBold("Supported URIs:"))
+	default:
+		usage()
 	}
 }
 
