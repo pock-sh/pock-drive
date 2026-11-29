@@ -149,47 +149,178 @@ export default {
   },
 };
 
-// Zero-knowledge blind WebSocket relay Durable Object (0 bytes stored on disk).
-// Pairs up to 2 peers per room and forwards opaque X-Wing E2EE frames directly.
+// Zero-knowledge durable WebSocket relay Durable Object.
+// Stores ONLY opaque room lifecycle metadata (never filenames, plaintext, or file bytes)
+// so peers can seamlessly re-find each other and resume after disconnects, IP changes
+// (e.g. phone Wi-Fi -> 5G), or simultaneous dropouts, and supports --keep-open rooms.
+const DROP_GRACE_MS = 30 * 60 * 1000;   // 30m idle reconnect grace window
+const DROP_MAX_LIFE_MS = 6 * 60 * 60 * 1000; // 6h hard room lifetime
+
 export class DropRelay {
   constructor(state) {
     this.state = state;
+  }
+
+  async loadMeta() {
+    return (await this.state.storage.get("meta")) || null;
+  }
+
+  async saveMeta(meta) {
+    await this.state.storage.put("meta", meta);
+    const expiry = Math.min(meta.createdAt + DROP_MAX_LIFE_MS, meta.lastActiveAt + DROP_GRACE_MS);
+    await this.state.storage.setAlarm(expiry);
+  }
+
+  async alarm() {
+    const sockets = this.state.getWebSockets();
+    const meta = await this.loadMeta();
+    const now = Date.now();
+    if (!meta) return;
+    const hardExpired = now >= meta.createdAt + DROP_MAX_LIFE_MS;
+    const idleExpired = sockets.length === 0 && now >= meta.lastActiveAt + DROP_GRACE_MS;
+    if (hardExpired || idleExpired || meta.closed) {
+      for (const ws of sockets) {
+        try { ws.close(1008, "room expired"); } catch {}
+      }
+      await this.state.storage.deleteAll();
+      return;
+    }
+    await this.state.storage.setAlarm(Math.min(meta.createdAt + DROP_MAX_LIFE_MS, now + DROP_GRACE_MS));
   }
 
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected WebSocket", { status: 426 });
     }
+    const u = new URL(request.url);
+    const role = u.searchParams.get("role") || "receiver";
+    if (role !== "sender" && role !== "receiver") {
+      return new Response("role must be sender or receiver", { status: 400 });
+    }
+    const keepOpenParam = u.searchParams.get("keep_open") === "1" || u.searchParams.get("keep_open") === "true";
+
+    const now = Date.now();
+    let meta = await this.loadMeta();
+    if (meta && (meta.closed || now >= meta.createdAt + DROP_MAX_LIFE_MS)) {
+      meta = null;
+      await this.state.storage.deleteAll();
+    }
+
     const existing = this.state.getWebSockets();
     if (existing.length >= 2) {
       return new Response("Room full", { status: 409 });
     }
+    for (const ws of existing) {
+      const att = ws.deserializeAttachment() || {};
+      if (att.role === role) {
+        return new Response(`Room already has a ${role}`, { status: 409 });
+      }
+    }
+
+    // Reconnecting receiver is allowed if room already exists in durable grace storage!
+    let rejoined = false;
+    if (!meta) {
+      meta = {
+        createdAt: now,
+        lastActiveAt: now,
+        keepOpen: keepOpenParam,
+        senderSeen: role === "sender",
+        hadPaired: false,
+        lastOffset: 0,
+        closed: false,
+      };
+    } else {
+      rejoined = Boolean(meta.hadPaired || existing.length === 0);
+      meta.lastActiveAt = now;
+      if (role === "sender") {
+        meta.senderSeen = true;
+        if (keepOpenParam) meta.keepOpen = true;
+      }
+    }
+    if (existing.length === 1) {
+      meta.hadPaired = true;
+    }
+    await this.saveMeta(meta);
+
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
+    server.serializeAttachment({ role });
     this.state.acceptWebSocket(server);
+
+    const joinMsg = JSON.stringify({
+      type: "peer_joined",
+      role,
+      rejoined,
+      keep_open: meta.keepOpen,
+      last_offset: meta.lastOffset || 0,
+    });
     for (const peer of existing) {
+      try { peer.send(joinMsg); } catch {}
+    }
+    if (existing.length === 0 && role === "receiver" && meta.senderSeen) {
       try {
-        peer.send(JSON.stringify({ type: "peer_joined" }));
+        server.send(JSON.stringify({
+          type: "room_waiting",
+          last_offset: meta.lastOffset || 0,
+          keep_open: meta.keepOpen,
+        }));
       } catch {}
     }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  webSocketMessage(ws, message) {
+  async webSocketMessage(ws, message) {
+    const att = ws.deserializeAttachment() || {};
+    if (typeof message === "string" && message.length < 4096) {
+      try {
+        const ctrl = JSON.parse(message);
+        if (ctrl && (ctrl.type === "progress" || ctrl.type === "close_room" || ctrl.type === "done")) {
+          const meta = await this.loadMeta();
+          if (meta) {
+            meta.lastActiveAt = Date.now();
+            if (ctrl.type === "progress" && typeof ctrl.offset === "number" && ctrl.offset > (meta.lastOffset || 0)) {
+              meta.lastOffset = ctrl.offset;
+            } else if (ctrl.type === "close_room" && att.role === "sender") {
+              meta.closed = true;
+              meta.keepOpen = false;
+            } else if (ctrl.type === "done" && meta.keepOpen) {
+              // Reset checkpoint for the next receiver in a --keep-open room
+              meta.lastOffset = 0;
+            }
+            await this.saveMeta(meta);
+          }
+        }
+      } catch {}
+    }
     for (const peer of this.state.getWebSockets()) {
       if (peer !== ws) {
-        try {
-          peer.send(message);
-        } catch {}
+        try { peer.send(message); } catch {}
       }
     }
   }
 
-  webSocketClose(ws) {
+  async webSocketClose(ws) {
+    const att = ws.deserializeAttachment() || {};
     try { ws.close(); } catch {}
+    const meta = await this.loadMeta();
+    if (meta) {
+      meta.lastActiveAt = Date.now();
+      await this.saveMeta(meta);
+    }
+    const discMsg = JSON.stringify({
+      type: "peer_disconnected",
+      role: att.role || "peer",
+      keep_open: Boolean(meta && meta.keepOpen),
+      last_offset: (meta && meta.lastOffset) || 0,
+    });
+    for (const peer of this.state.getWebSockets()) {
+      if (peer !== ws) {
+        try { peer.send(discMsg); } catch {}
+      }
+    }
   }
 
-  webSocketError(ws) {
-    try { ws.close(); } catch {}
+  async webSocketError(ws) {
+    await this.webSocketClose(ws);
   }
 }

@@ -94,8 +94,10 @@ How it works:
 - **Post-Quantum E2EE:** Hybrid **X-Wing (`ML-KEM-768` + `X25519`)** key exchange + **XChaCha20-Poly1305** per-chunk AEAD (256 KB chunks with chunk-index & offset AAD binding) + HMAC code proof + end-to-end **SHA-256** verification.
 - **Automatic dual-path transport:** Attempts **direct LAN TCP** first for full gigabit local throughput (zero relay bytes), falling back automatically to the zero-knowledge blind WebSocket relay at `drive.pock.sh/p2p/ws/<room>`.
 - **Self-hosted relay:** Point both sides at your own Pock Drive server with `--relay https://drive.example.com` (or `POCKD_RELAY`).
-- **Resumable:** Interrupted transfers keep `<file>.pockpart`; re-running `pockd receive` with the same code resumes from the exact byte offset.
-- **Flags:** `--code <custom>`, `--relay <url>`, `--bwlimit 20MB`, `--no-lan`, `-o <path>`, `--no-resume`.
+- **Pre-Transfer Confirmation Prompt:** `pockd receive` (and Browser `/drop`) shows the incoming filename and size and asks where to save before writing a single byte (pass `-o <path>` or `-y`/`--yes` to skip in scripts).
+- **Durable Resumable Rooms & IP-Change Recovery:** Both `drive.pock.sh` (`DropRelay` Durable Object) and self-hosted Drive relays keep active rooms open in a 30-minute grace window (storing only opaque offset checkpoints — zero filenames or file bytes). If either or both peers drop offline or switch IPs (e.g., phone Wi-Fi → 5G), both sides automatically reconnect, re-handshake fresh X-Wing/P-256 keys, verify `resume_prefix_sha256` (auto-resetting cleanly if a file diverged), and resume seamlessly.
+- **Persistent Rooms (`--keep-open`):** Pass `pockd send --keep-open <file>` (or toggle *Keep room open* in Browser `/drop`) to keep the same code/URL alive across multiple receivers or retries until you press `Ctrl+C`.
+- **Flags:** `--code <custom>`, `--keep-open`, `--relay <url>`, `--bwlimit 20MB`, `--lan`/`--no-lan`, `--no-qr`, `-o <path>`, `-y`/`--yes`, `--no-resume`.
 
 ---
 

@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"bufio"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,21 +17,23 @@ import (
 )
 
 // Blind zero-auth WebSocket relay for Pock Drive CLI/Web X-Wing E2EE Direct
-// Drops (pockd send / pockd receive --relay <this drive>). Stores nothing
-// and only forwards opaque encrypted frames between the two peers of a room.
+// Drops (pockd send / pockd receive --relay <this drive>). Stores zero file
+// data and only forwards opaque encrypted frames between the two peers of a
+// room.
 //
-// The CLI needs no account: both ends derive the room from the drop code
-// they share out of band, so the server can't issue the room. What it can do
-// is bound it: a room is opened by its sender and joined by one receiver;
-// the frames, bytes, lifetime and idle time of a room are capped; one client
-// address holds a few connections at a time; and a browser may connect only
-// from an origin this drive trusts.
+// Rooms support durable reconnect grace windows: once a sender opens a room,
+// the room metadata (opaque last_offset checkpoint + keep_open flag) survives
+// brief disconnects, mobile Wi-Fi->5G IP changes, and simultaneous dropouts
+// for up to p2pRelayGraceWindow (or until the sender closes the room or the
+// 6h hard lifetime expires). Brand-new unknown rooms still reject receivers
+// with 404 so anonymous callers cannot open rooms uninvited.
 
 const (
 	p2pRelayMaxMessage   = 1 << 20 // pockd sends 256 KiB chunks
 	p2pRelayMaxRoomBytes = 16 << 30
 	p2pRelayMaxLifetime  = 6 * time.Hour
-	p2pRelayAloneTimeout = 30 * time.Minute // a sender waiting for its receiver
+	p2pRelayAloneTimeout = 30 * time.Minute // a peer waiting alone for its counterpart
+	p2pRelayGraceWindow  = 30 * time.Minute // keep room open while both peers reconnect (e.g. IP change)
 	p2pRelayIdleTimeout  = 2 * time.Minute  // nothing received, not even a pong
 	p2pRelayPingEvery    = 30 * time.Second
 	p2pRelayMaxRooms     = 512
@@ -54,11 +58,16 @@ func (p *p2pRelayPeer) send(mt int, data []byte) error {
 }
 
 type p2pRelayRoom struct {
-	created time.Time // set once, before the room is shared
-	bytes   atomic.Int64
+	created    time.Time // set once, before the room is shared
+	bytes      atomic.Int64
+	lastOffset atomic.Int64
 	// guarded by p2pRelayMu
 	peers      []*p2pRelayPeer
-	aloneSince time.Time // when the room last had a single peer
+	aloneSince time.Time // when the room last had <2 peers
+	emptySince time.Time // when the room dropped to 0 peers (grace window)
+	keepOpen   bool      // keep room alive across multiple transfers until TTL or close_room
+	hadPaired  bool      // true once both sender and receiver met (enables empty-room grace)
+	closed     bool      // explicit close_room from sender
 }
 
 var (
@@ -67,6 +76,20 @@ var (
 	p2pRelayConns   int
 	p2pRelayConnsIP = map[string]int{}
 )
+
+// sweepExpiredRelayRoomsLocked reclaims rooms whose lifetime or empty-grace window elapsed.
+func sweepExpiredRelayRoomsLocked(now time.Time) {
+	for id, rm := range p2pRelayRooms {
+		if len(rm.peers) > 0 {
+			continue
+		}
+		if rm.closed ||
+			now.Sub(rm.created) > p2pRelayMaxLifetime ||
+			(!rm.emptySince.IsZero() && now.Sub(rm.emptySince) > p2pRelayGraceWindow) {
+			delete(p2pRelayRooms, id)
+		}
+	}
+}
 
 // hijacker lets the upgrade reach the connection through the middleware's
 // response wrappers (they unwrap, but gorilla/websocket asserts
@@ -113,6 +136,7 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "role must be sender or receiver", http.StatusBadRequest)
 		return
 	}
+	keepOpenParam := r.URL.Query().Get("keep_open") == "1" || r.URL.Query().Get("keep_open") == "true"
 	if !h.relayOriginOK(r) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
@@ -122,7 +146,9 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 	// Take the place in the room before upgrading, so concurrent joins can't
 	// overfill it.
 	peer := &p2pRelayPeer{role: role}
+	now := time.Now()
 	p2pRelayMu.Lock()
+	sweepExpiredRelayRoomsLocked(now)
 	room := p2pRelayRooms[roomID]
 	status, msg := 0, ""
 	switch {
@@ -134,11 +160,13 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 		status, msg = http.StatusNotFound, "no sender is waiting in this room"
 	case room == nil && len(p2pRelayRooms) >= p2pRelayMaxRooms:
 		status, msg = http.StatusServiceUnavailable, "relay is full"
+	case room != nil && room.closed:
+		status, msg = http.StatusGone, "room has closed"
 	case room != nil && len(room.peers) >= 2:
 		status, msg = http.StatusConflict, "room is full"
 	case room != nil && len(room.peers) == 1 && room.peers[0].role == role:
 		status, msg = http.StatusConflict, "room already has a "+role
-	case room != nil && time.Since(room.created) > p2pRelayMaxLifetime:
+	case room != nil && now.Sub(room.created) > p2pRelayMaxLifetime:
 		status, msg = http.StatusGone, "room has expired"
 	}
 	if status != 0 {
@@ -147,12 +175,26 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
+	rejoined := false
 	if room == nil {
-		room = &p2pRelayRoom{created: time.Now(), aloneSince: time.Now()}
+		room = &p2pRelayRoom{created: now, aloneSince: now, keepOpen: keepOpenParam}
 		p2pRelayRooms[roomID] = room
+	} else {
+		rejoined = room.hadPaired || !room.emptySince.IsZero()
+		room.emptySince = time.Time{}
+		if role == "sender" && keepOpenParam {
+			room.keepOpen = true
+		}
 	}
 	existing := append([]*p2pRelayPeer(nil), room.peers...)
 	room.peers = append(room.peers, peer)
+	if len(room.peers) == 2 {
+		room.hadPaired = true
+	} else {
+		room.aloneSince = now
+	}
+	keepOpenSnapshot := room.keepOpen
+	lastOffsetSnapshot := room.lastOffset.Load()
 	p2pRelayConns++
 	p2pRelayConnsIP[ip]++
 	p2pRelayMu.Unlock()
@@ -166,11 +208,18 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		room.peers = next
+		remaining := append([]*p2pRelayPeer(nil), room.peers...)
+		tNow := time.Now()
 		if len(room.peers) == 1 {
-			room.aloneSince = time.Now()
+			room.aloneSince = tNow
 		}
+		keepOpenNow := room.keepOpen
 		if len(room.peers) == 0 {
-			if cur, ok := p2pRelayRooms[roomID]; ok && cur == room {
+			// Preserve room for reconnect grace if peers had paired or sender requested keep_open;
+			// otherwise clean up promptly unless already closed.
+			if !room.closed && (room.hadPaired || room.keepOpen) && tNow.Sub(room.created) < p2pRelayMaxLifetime {
+				room.emptySince = tNow
+			} else if cur, ok := p2pRelayRooms[roomID]; ok && cur == room {
 				delete(p2pRelayRooms, roomID)
 			}
 		}
@@ -179,6 +228,15 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 			delete(p2pRelayConnsIP, ip)
 		}
 		p2pRelayMu.Unlock()
+
+		// Notify surviving peer so it immediately transitions to reconnect-wait instead of stalling.
+		if len(remaining) > 0 {
+			discMsg := fmt.Sprintf(`{"type":"peer_disconnected","role":%q,"keep_open":%t,"last_offset":%d}`,
+				role, keepOpenNow, room.lastOffset.Load())
+			for _, other := range remaining {
+				_ = other.send(websocket.TextMessage, []byte(discMsg))
+			}
+		}
 	}
 
 	up := websocket.Upgrader{
@@ -216,7 +274,7 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 				return
 			case now := <-t.C:
 				p2pRelayMu.Lock()
-				alone := len(room.peers) < 2 && now.Sub(room.aloneSince) > p2pRelayAloneTimeout
+				alone := len(room.peers) < 2 && !room.keepOpen && now.Sub(room.aloneSince) > p2pRelayAloneTimeout
 				p2pRelayMu.Unlock()
 				if alone || now.Sub(room.created) > p2pRelayMaxLifetime {
 					_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "relay room expired"), now.Add(5*time.Second))
@@ -231,9 +289,16 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Notify existing peer that counterparty arrived
+	// Notify existing peer that counterparty arrived (or rejoined after disconnect/IP change).
+	joinMsg := fmt.Sprintf(`{"type":"peer_joined","role":%q,"rejoined":%t,"keep_open":%t,"last_offset":%d}`,
+		role, rejoined, keepOpenSnapshot, lastOffsetSnapshot)
 	for _, other := range existing {
-		_ = other.send(websocket.TextMessage, []byte(`{"type":"peer_joined"}`))
+		_ = other.send(websocket.TextMessage, []byte(joinMsg))
+	}
+	// If receiver reconnected before sender returned, inform it that the room is alive & waiting.
+	if len(existing) == 0 && role == "receiver" {
+		waitMsg := fmt.Sprintf(`{"type":"room_waiting","last_offset":%d,"keep_open":%t}`, lastOffsetSnapshot, keepOpenSnapshot)
+		_ = peer.send(websocket.TextMessage, []byte(waitMsg))
 	}
 
 	for {
@@ -245,6 +310,28 @@ func (h *Server) publicP2PRelayWS(w http.ResponseWriter, r *http.Request) {
 		if room.bytes.Add(int64(len(data))) > p2pRelayMaxRoomBytes {
 			_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseMessageTooBig, "relay room byte limit reached"), time.Now().Add(5*time.Second))
 			return
+		}
+		// Inspect lightweight opaque control messages (progress checkpoint / close_room) without storing any file data.
+		if mt == websocket.TextMessage && len(data) < 4096 {
+			var ctrl struct {
+				Type   string `json:"type"`
+				Offset int64  `json:"offset"`
+			}
+			if json.Unmarshal(data, &ctrl) == nil {
+				switch ctrl.Type {
+				case "progress":
+					if ctrl.Offset > room.lastOffset.Load() {
+						room.lastOffset.Store(ctrl.Offset)
+					}
+				case "close_room":
+					if role == "sender" {
+						p2pRelayMu.Lock()
+						room.closed = true
+						room.keepOpen = false
+						p2pRelayMu.Unlock()
+					}
+				}
+			}
 		}
 		p2pRelayMu.Lock()
 		targets := append([]*p2pRelayPeer(nil), room.peers...)

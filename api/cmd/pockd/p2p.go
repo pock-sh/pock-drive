@@ -16,6 +16,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -32,6 +33,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
+	"golang.org/x/term"
 )
 
 const (
@@ -91,7 +93,6 @@ func deriveXWingSessionKey(ssPQ, ssClassical []byte, code string) ([]byte, error
 	return key, nil
 }
 
-// deriveP256SessionKey derives an AES-256-GCM key for Browser <-> Terminal WebCrypto interop.
 func deriveP256SessionKey(ssP256 []byte, code string) ([]byte, error) {
 	salt := sha256.Sum256([]byte("pock-p256-salt:" + strings.ToLower(strings.TrimSpace(code))))
 	r := hkdf.New(sha256.New, ssP256, salt[:], []byte("pock-drop-p256-aes256gcm-v1"))
@@ -100,6 +101,22 @@ func deriveP256SessionKey(ssP256 []byte, code string) ([]byte, error) {
 		return nil, err
 	}
 	return key, nil
+}
+
+func filePrefixSHA256(path string, n int64) (string, error) {
+	if n <= 0 {
+		return "", nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.CopyN(h, f, n); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func collectLANAddrs(port int) []string {
@@ -140,27 +157,41 @@ type p2pHelloMsg struct {
 	FileName   string   `json:"file_name"`
 	FileSize   int64    `json:"file_size"` // -1 for streaming (folder tar.gz or stdin)
 	FileSHA256 string   `json:"file_sha256,omitempty"`
-	IsArchive  bool     `json:"is_archive,omitempty"` // true when streaming a folder as tar.gz
+	IsArchive  bool     `json:"is_archive,omitempty"`
 	Streaming  bool     `json:"streaming,omitempty"`
-	MLKEMEncap string   `json:"mlkem_ek,omitempty"`   // base64 ML-KEM-768 pubkey (CLI)
-	X25519Pub  string   `json:"x25519_pub,omitempty"` // base64 X25519 pubkey (CLI)
-	P256Pub    string   `json:"p256_pub,omitempty"`   // base64 uncompressed P-256 pubkey (Browser interop)
+	KeepOpen   bool     `json:"keep_open,omitempty"`
+	MLKEMEncap string   `json:"mlkem_ek,omitempty"`
+	X25519Pub  string   `json:"x25519_pub,omitempty"`
+	P256Pub    string   `json:"p256_pub,omitempty"`
 	LANAddrs   []string `json:"lan_addrs,omitempty"`
 	AuthMAC    string   `json:"auth_mac"`
 }
 
 type p2pAcceptMsg struct {
-	Type         string `json:"type"`
-	Cipher       string `json:"cipher,omitempty"` // "xwing-xchacha20" (default) or "p256-aesgcm" (browser)
-	MLKEMCT      string `json:"mlkem_ct,omitempty"`
-	X25519Pub    string `json:"x25519_pub,omitempty"`
-	P256Pub      string `json:"p256_pub,omitempty"`
-	ResumeOffset int64  `json:"resume_offset"`
-	UseDirectLAN bool   `json:"use_direct_lan"`
-	AuthMAC      string `json:"auth_mac"`
+	Type               string `json:"type"`
+	Cipher             string `json:"cipher,omitempty"` // "xwing-xchacha20" (CLI) or "p256-aesgcm" (browser)
+	MLKEMCT            string `json:"mlkem_ct,omitempty"`
+	X25519Pub          string `json:"x25519_pub,omitempty"`
+	P256Pub            string `json:"p256_pub,omitempty"`
+	ResumeOffset       int64  `json:"resume_offset"`
+	ResumePrefixSHA256 string `json:"resume_prefix_sha256,omitempty"`
+	UseDirectLAN       bool   `json:"use_direct_lan"`
+	AuthMAC            string `json:"auth_mac"`
 }
 
-func relayWSURL(relayBase, roomID, role string) string {
+// Frame wire format over TCP or WebSocket binary:
+// 0x01 Data:       [0x01][8B chunkIdx][8B offset][nonce][ciphertext+tag]
+// 0x02 EOF:        [0x02][optional 32B final SHA-256]
+// 0x03 ResumeAck:  [0x03][8B acceptedOffset] (sent when receiver requested resume_offset > 0; 0 means prefix diff reset!)
+
+func makeResumeAckFrame(acceptedOffset int64) []byte {
+	var f [9]byte
+	f[0] = 0x03
+	binary.BigEndian.PutUint64(f[1:9], uint64(acceptedOffset))
+	return f[:]
+}
+
+func relayWSURLWithOpts(relayBase, roomID, role string, keepOpen bool) string {
 	u := strings.TrimRight(strings.TrimSpace(relayBase), "/")
 	if strings.HasPrefix(u, "https://") {
 		u = "wss://" + strings.TrimPrefix(u, "https://")
@@ -169,10 +200,18 @@ func relayWSURL(relayBase, roomID, role string) string {
 	} else if !strings.HasPrefix(u, "ws://") && !strings.HasPrefix(u, "wss://") {
 		u = "wss://" + u
 	}
-	if strings.Contains(u, "drive.pock.sh") {
-		return fmt.Sprintf("%s/p2p/ws/%s?role=%s", u, roomID, role)
+	suffix := fmt.Sprintf("?role=%s", role)
+	if keepOpen {
+		suffix += "&keep_open=1"
 	}
-	return fmt.Sprintf("%s/api/public/p2p/ws/%s?role=%s", u, roomID, role)
+	if strings.Contains(u, "drive.pock.sh") {
+		return fmt.Sprintf("%s/p2p/ws/%s%s", u, roomID, suffix)
+	}
+	return fmt.Sprintf("%s/api/public/p2p/ws/%s%s", u, roomID, suffix)
+}
+
+func relayWSURL(relayBase, roomID, role string) string {
+	return relayWSURLWithOpts(relayBase, roomID, role, false)
 }
 
 func writeTCPFrame(w io.Writer, payload []byte) error {
@@ -201,9 +240,6 @@ func readTCPFrame(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
-// Encrypted frame format:
-// Data: [0x01][8B chunkIdx][8B offset][nonce (24B for XChaCha20 or 12B for AES-GCM)][ciphertext+tag]
-// EOF:  [0x02][optional 32B final SHA-256]
 func makeEncryptedChunkFrame(aead cipher.AEAD, chunkIdx uint64, offset int64, plain []byte) ([]byte, error) {
 	ns := aead.NonceSize()
 	nonce := make([]byte, ns)
@@ -232,6 +268,13 @@ func openEncryptedChunkFrame(aead cipher.AEAD, frame []byte) (kind byte, chunkId
 			return kind, 0, 0, frame[1:33], nil
 		}
 		return kind, 0, 0, nil, nil
+	}
+	if kind == 0x03 {
+		if len(frame) < 9 {
+			return 0, 0, 0, nil, fmt.Errorf("invalid resume ack frame")
+		}
+		acc := int64(binary.BigEndian.Uint64(frame[1:9]))
+		return kind, 0, acc, nil, nil
 	}
 	ns := aead.NonceSize()
 	if kind != 0x01 || len(frame) < 1+16+ns {
@@ -426,208 +469,201 @@ func extractTarGzSafe(tarPath, destDir string) (int, error) {
 	return count, nil
 }
 
-// ── cmdSend: Zero-Auth File, Folder, Stdin Pipe, Browser Interop & Offline LAN ─
+// ── Testable P2P Options & Reconnect Engine ──────────────────────────────────
 
-func cmdSend(ctx context.Context, args []string) error {
-	code := ""
-	relay := os.Getenv("POCKD_RELAY")
-	if relay == "" {
-		relay = defaultDropRelay
+type p2pSendOpts struct {
+	FilePath    string
+	Code        string
+	Relay       string
+	CustomName  string
+	BWLimit     int64
+	NoLAN       bool
+	LANOnly     bool
+	ShowQR      bool
+	KeepOpen    bool
+	MaxRetries  int           // 0 => default (60 retries over ~5m)
+	RetryBase   time.Duration // 0 => default 400ms
+	ChunkSize   int           // 0 => default p2pChunkSize
+	Dialer      *websocket.Dialer
+	OnDelivered func(count int) // optional hook for tests
+}
+
+type p2pReceiveOpts struct {
+	Code           string
+	Relay          string
+	OutPath        string
+	Resume         bool
+	NoLAN          bool
+	LANOnly        bool
+	KeepRawArchive bool
+	AutoYes        bool
+	MaxRetries     int           // 0 => default (60 retries)
+	RetryBase      time.Duration // 0 => default 400ms
+	Dialer         *websocket.Dialer
+	// PromptDest optionally prompts the user before transfer starts.
+	// Return ("", false, nil) to cancel.
+	PromptDest func(hello p2pHelloMsg, defaultDest string, resumeOffset int64) (dest string, ok bool, err error)
+}
+
+var errTransferDeclined = errors.New("transfer declined by receiver")
+
+func backoffSleep(ctx context.Context, attempt int, base time.Duration) error {
+	if base <= 0 {
+		base = 400 * time.Millisecond
 	}
-	var bwLimit int64
-	var filePath, customName string
-	noLAN := false
-	lanOnly := false
-	showQR := true
+	d := base * time.Duration(1<<minInt(attempt, 4))
+	if d > 5*time.Second {
+		d = 5 * time.Second
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// cmdSend parses CLI flags and runs the resilient zero-auth P2P sender.
+func cmdSend(ctx context.Context, args []string) error {
+	opts := p2pSendOpts{
+		Relay:  os.Getenv("POCKD_RELAY"),
+		ShowQR: true,
+	}
+	if opts.Relay == "" {
+		opts.Relay = defaultDropRelay
+	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--code", "-c":
 			if i+1 < len(args) {
 				i++
-				code = args[i]
+				opts.Code = args[i]
 			}
 		case "--relay", "-r":
 			if i+1 < len(args) {
 				i++
-				relay = args[i]
+				opts.Relay = args[i]
 			}
 		case "--name", "-n":
 			if i+1 < len(args) {
 				i++
-				customName = args[i]
+				opts.CustomName = args[i]
 			}
 		case "--bwlimit":
 			if i+1 < len(args) {
 				i++
-				bwLimit = parseByteRate(args[i])
+				opts.BWLimit = parseByteRate(args[i])
 			}
 		case "--no-lan":
-			noLAN = true
+			opts.NoLAN = true
 		case "--lan":
-			lanOnly = true
+			opts.LANOnly = true
 		case "--qr":
-			showQR = true
+			opts.ShowQR = true
 		case "--no-qr":
-			showQR = false
+			opts.ShowQR = false
+		case "--keep-open", "-k":
+			opts.KeepOpen = true
 		default:
-			if (!strings.HasPrefix(args[i], "-") || args[i] == "-") && filePath == "" {
-				filePath = args[i]
+			if (!strings.HasPrefix(args[i], "-") || args[i] == "-") && opts.FilePath == "" {
+				opts.FilePath = args[i]
 			}
 		}
 	}
-	if filePath == "" {
-		return fmt.Errorf("usage: pockd send [--code word] [--lan|--no-lan] [--relay url] [--name file] [--bwlimit 20MB] <file|dir|->")
+	if opts.FilePath == "" {
+		return fmt.Errorf("usage: pockd send [--code word] [--keep-open] [--lan|--no-lan] [--relay url] [--name file] [--bwlimit 20MB] [--no-qr] <file|dir|->")
 	}
-	if code == "" {
-		code = generateDropCode()
+	return runSend(ctx, opts)
+}
+
+func runSend(ctx context.Context, opts p2pSendOpts) error {
+	if opts.Code == "" {
+		opts.Code = generateDropCode()
+	}
+	if opts.Relay == "" {
+		opts.Relay = defaultDropRelay
+	}
+	chunkSize := opts.ChunkSize
+	if chunkSize <= 0 {
+		chunkSize = p2pChunkSize
+	}
+	maxRetries := opts.MaxRetries
+	if maxRetries <= 0 {
+		maxRetries = 60
+	}
+	dialer := opts.Dialer
+	if dialer == nil {
+		dialer = &websocket.Dialer{HandshakeTimeout: 15 * time.Second}
 	}
 
-	isStdin := filePath == "-"
+	isStdin := opts.FilePath == "-"
 	isDir := false
 	var fileSize int64 = -1
 	var fileName string
 	var sumHex string
 
 	if isStdin {
-		fileName = customName
+		fileName = opts.CustomName
 		if fileName == "" {
 			fileName = "stdin.bin"
 		}
 	} else {
-		st, err := os.Stat(filePath)
+		st, err := os.Stat(opts.FilePath)
 		if err != nil {
 			return err
 		}
 		if st.IsDir() {
 			isDir = true
-			fileName = filepath.Base(filepath.Clean(filePath)) + ".tar.gz"
+			fileName = filepath.Base(filepath.Clean(opts.FilePath)) + ".tar.gz"
 		} else {
-			fileName = filepath.Base(filePath)
-			if customName != "" {
-				fileName = customName
+			fileName = filepath.Base(opts.FilePath)
+			if opts.CustomName != "" {
+				fileName = opts.CustomName
 			}
 			fileSize = st.Size()
 			if !globalQuiet && !globalJSON {
 				fmt.Printf("  %s Preparing %s (%s)...\n", cCyan("◆"), cBold(fileName), humanSize(fileSize))
 			}
-			sumHex, err = fileSHA256(filePath)
+			sumHex, err = fileSHA256(opts.FilePath)
 			if err != nil {
 				return err
 			}
 		}
 	}
 
-	// Generate Post-Quantum X-Wing (ML-KEM-768 + X25519) AND Browser-compatible ECDH P-256 keys
-	dkPQ, err := mlkem.GenerateKey768()
-	if err != nil {
-		return err
-	}
-	ekPQBytes := dkPQ.EncapsulationKey().Bytes()
-	skX, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	pkXBytes := skX.PublicKey().Bytes()
-	skP256, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	pkP256Bytes := skP256.PublicKey().Bytes()
-
-	// Start direct LAN TCP listener
-	var ln net.Listener
-	var lanAddrs []string
-	if !noLAN || lanOnly {
-		if l, err := net.Listen("tcp", "0.0.0.0:0"); err == nil {
-			ln = l
-			defer ln.Close()
-			port := ln.Addr().(*net.TCPAddr).Port
-			lanAddrs = collectLANAddrs(port)
-			if len(lanAddrs) == 0 {
-				lanAddrs = []string{fmt.Sprintf("127.0.0.1:%d", port)}
-			}
-		}
-	}
-	if lanOnly && ln == nil {
-		return fmt.Errorf("failed to bind local TCP listener for --lan mode")
-	}
-
-	roomID := deriveDropRoomID(code)
-	authKey := deriveDropAuthKey(code)
-	ekB64 := base64.StdEncoding.EncodeToString(ekPQBytes)
-	pkB64 := base64.StdEncoding.EncodeToString(pkXBytes)
-	p256B64 := base64.StdEncoding.EncodeToString(pkP256Bytes)
-
-	hello := p2pHelloMsg{
-		Type:       "hello",
-		FileName:   fileName,
-		FileSize:   fileSize,
-		FileSHA256: sumHex,
-		IsArchive:  isDir,
-		Streaming:  isDir || isStdin,
-		MLKEMEncap: ekB64,
-		X25519Pub:  pkB64,
-		P256Pub:    p256B64,
-		LANAddrs:   lanAddrs,
-		AuthMAC:    computeAuthMAC(authKey, "sender", ekB64+":"+pkB64+":"+p256B64+":"+sumHex),
-	}
-	helloBytes, _ := json.Marshal(hello)
-
-	// Broadcast LAN discovery beacon whenever LAN listener is active
-	beaconCtx, stopBeacon := context.WithCancel(ctx)
-	defer stopBeacon()
-	if ln != nil {
-		go broadcastLANBeacon(beaconCtx, roomID, lanAddrs)
-	}
-
-	var ws *websocket.Conn
-	var wsWriteMu sync.Mutex
-	sendWS := func(msgType int, data []byte) error {
-		if ws == nil {
-			return fmt.Errorf("no relay websocket")
-		}
-		wsWriteMu.Lock()
-		defer wsWriteMu.Unlock()
-		return ws.WriteMessage(msgType, data)
-	}
-	if !lanOnly {
-		wsURL := relayWSURL(relay, roomID, "sender")
-		dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second}
-		cws, resp, err := dialer.DialContext(ctx, wsURL, http.Header{"User-Agent": []string{"pockd/" + Version}})
-		if err != nil {
-			status := ""
-			if resp != nil {
-				status = fmt.Sprintf(" (HTTP %d)", resp.StatusCode)
-			}
-			return fmt.Errorf("connect relay %s%s: %w (tip: use --lan for offline local transfer)", relay, status, err)
-		}
-		ws = cws
-		defer ws.Close()
-		_ = sendWS(websocket.TextMessage, helloBytes)
-	}
-
-	dropBrowserURL := strings.TrimRight(relay, "/") + "/drop/" + code
+	roomID := deriveDropRoomID(opts.Code)
+	authKey := deriveDropAuthKey(opts.Code)
+	dropBrowserURL := strings.TrimRight(opts.Relay, "/") + "/drop/" + opts.Code
 	sizeLabel := "streaming"
 	if fileSize >= 0 {
 		sizeLabel = humanSize(fileSize)
 	}
+
 	if globalJSON {
-		_ = printJSON(map[string]any{"event": "waiting", "code": code, "file": fileName, "size": fileSize, "browser_url": dropBrowserURL, "lan_only": lanOnly})
+		_ = printJSON(map[string]any{
+			"event": "waiting", "code": opts.Code, "file": fileName,
+			"size": fileSize, "browser_url": dropBrowserURL,
+			"lan_only": opts.LANOnly, "keep_open": opts.KeepOpen,
+		})
 	} else {
-		fmt.Printf("\n  %s Ready to send %s (%s)\n", cGreen("●"), cBold(fileName), sizeLabel)
+		keepTag := ""
+		if opts.KeepOpen {
+			keepTag = "  " + cYellow("[keep-open]")
+		}
+		fmt.Printf("\n  %s Ready to send %s (%s)%s\n", cGreen("●"), cBold(fileName), sizeLabel, keepTag)
 		fmt.Printf("  %s Encryption: %s\n", cDim("│"), cCyan("X-Wing PQ-E2EE (CLI) · P-256 AES-256-GCM (Browser)"))
-		if lanOnly {
+		if opts.LANOnly {
 			fmt.Printf("  %s Offline LAN mode (zero internet): run on receiver:\n\n", cDim("│"))
-			fmt.Printf("      %s\n\n", cBold(cGreen("pockd receive --lan "+code)))
+			fmt.Printf("      %s\n\n", cBold(cGreen("pockd receive --lan "+opts.Code)))
 		} else {
 			relayHint := ""
-			if relay != defaultDropRelay {
-				relayHint = " --relay " + relay
+			if opts.Relay != defaultDropRelay {
+				relayHint = " --relay " + opts.Relay
 			}
-			fmt.Printf("  %s Terminal (zero login):  %s\n", cDim("│"), cBold(cGreen("pockd receive "+code+relayHint)))
-			if strings.Contains(relay, "drive.pock.sh") {
+			fmt.Printf("  %s Terminal (zero login):  %s\n", cDim("│"), cBold(cGreen("pockd receive "+opts.Code+relayHint)))
+			if strings.Contains(opts.Relay, "drive.pock.sh") {
 				fmt.Printf("  %s Browser  (zero login):  %s\n", cDim("│"), osc8Link(dropBrowserURL, cCyan(dropBrowserURL)))
-				if showQR && !globalQuiet && isTTY(os.Stdout) {
+				if opts.ShowQR && !globalQuiet && isTTY(os.Stdout) {
 					if qrStr := renderCompactQR(dropBrowserURL); qrStr != "" {
 						fmt.Printf("  %s Scan with phone camera:\n%s\n", cDim("│"), qrStr)
 					}
@@ -636,700 +672,1166 @@ func cmdSend(ctx context.Context, args []string) error {
 				}
 			}
 		}
-		fmt.Printf("  %s Waiting for receiver (Ctrl+C to cancel)...\n", cDim("⏳"))
+		fmt.Printf("  %s Waiting for receiver (resumable across network drops · Ctrl+C to stop)...\n", cDim("⏳"))
 	}
 
-	var directConn net.Conn
-	var accept p2pAcceptMsg
+	deliveredCount := 0
+	var board *TransferBoard
+	var stream *StreamItem
+	defer func() {
+		if board != nil {
+			board.Close()
+		}
+	}()
 
-	if lanOnly {
-		// Pure offline LAN: receiver connects directly over TCP and exchanges hello/accept framed!
-		conn, err := ln.Accept()
-		if err != nil {
-			return err
-		}
-		stopBeacon()
-		directConn = conn
-		defer directConn.Close()
-		if err := writeTCPFrame(directConn, helloBytes); err != nil {
-			return err
-		}
-		accRaw, err := readTCPFrame(directConn)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(accRaw, &accept); err != nil {
-			return err
-		}
-	} else {
-		lanConnCh := make(chan net.Conn, 1)
-		if ln != nil {
-			go func() {
-				conn, err := ln.Accept()
-				if err == nil {
-					lanConnCh <- conn
-				}
-			}()
-		}
-		for {
-			mt, msg, err := ws.ReadMessage()
-			if err != nil {
-				return fmt.Errorf("relay closed while waiting: %w", err)
-			}
-			if mt != websocket.TextMessage {
-				continue
-			}
-			var probe struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(msg, &probe) != nil {
-				continue
-			}
-			if probe.Type == "peer_joined" || probe.Type == "hello_req" {
-				_ = sendWS(websocket.TextMessage, helloBytes)
-				continue
-			}
-			if probe.Type == "accept" {
-				if err := json.Unmarshal(msg, &accept); err != nil {
-					return err
-				}
-				break
-			}
-		}
-		stopBeacon()
-		if accept.UseDirectLAN {
-			select {
-			case directConn = <-lanConnCh:
-				defer directConn.Close()
-			case <-time.After(3 * time.Second):
-			}
-		}
-	}
-
-	// Negotiate AEAD cipher: X-Wing PQ-E2EE (CLI) or ECDH P-256 AES-256-GCM (Browser)
-	var aead cipher.AEAD
-	var cryptoLabel string
-	if accept.Cipher == "p256-aesgcm" {
-		wantMAC := computeAuthMAC(authKey, "receiver", accept.P256Pub)
-		if !hmac.Equal([]byte(accept.AuthMAC), []byte(wantMAC)) {
-			return fmt.Errorf("security error: browser handshake MAC mismatch")
-		}
-		peerBytes, err := base64.StdEncoding.DecodeString(accept.P256Pub)
-		if err != nil {
-			return err
-		}
-		peerPub, err := ecdh.P256().NewPublicKey(peerBytes)
-		if err != nil {
-			return err
-		}
-		ss, err := skP256.ECDH(peerPub)
-		if err != nil {
-			return err
-		}
-		key, err := deriveP256SessionKey(ss, code)
-		if err != nil {
-			return err
-		}
-		blk, err := aes.NewCipher(key)
-		if err != nil {
-			return err
-		}
-		aead, err = cipher.NewGCM(blk)
-		if err != nil {
-			return err
-		}
-		cryptoLabel = "Browser P-256 AES-256-GCM E2EE"
-	} else {
-		wantMAC := computeAuthMAC(authKey, "receiver", accept.MLKEMCT+":"+accept.X25519Pub)
-		if !hmac.Equal([]byte(accept.AuthMAC), []byte(wantMAC)) {
-			return fmt.Errorf("security error: receiver handshake MAC mismatch")
-		}
-		ctPQ, err := base64.StdEncoding.DecodeString(accept.MLKEMCT)
-		if err != nil {
-			return err
-		}
-		ssPQ, err := dkPQ.Decapsulate(ctPQ)
-		if err != nil {
-			return fmt.Errorf("ML-KEM-768 decapsulate failed: %w", err)
-		}
-		peerXBytes, err := base64.StdEncoding.DecodeString(accept.X25519Pub)
-		if err != nil {
-			return err
-		}
-		peerX, err := ecdh.X25519().NewPublicKey(peerXBytes)
-		if err != nil {
-			return err
-		}
-		ssCl, err := skX.ECDH(peerX)
-		if err != nil {
-			return err
-		}
-		sessionKey, err := deriveXWingSessionKey(ssPQ, ssCl, code)
-		if err != nil {
-			return err
-		}
-		aead, err = chacha20poly1305.NewX(sessionKey)
-		if err != nil {
-			return err
-		}
-		cryptoLabel = "X-Wing PQ-E2EE"
-	}
-
-	transportBadge := "🔒 Blind Relay · " + cryptoLabel
-	if directConn != nil {
-		if lanOnly {
-			transportBadge = "⚡ Offline LAN TCP · " + cryptoLabel
-		} else {
-			transportBadge = "⚡ Direct LAN TCP · " + cryptoLabel
-		}
-	}
-
-	// Open data source (file, streaming tar.gz directory, or stdin pipe)
-	var src io.Reader
-	var srcCloser io.Closer
-	var tarErrCh <-chan error
-	var offset int64
-	var streamHash hash.Hash
-
-	if isStdin {
-		src = os.Stdin
-		streamHash = sha256.New()
-	} else if isDir {
-		rc, ech := streamDirAsTarGz(ctx, filePath)
-		src = rc
-		srcCloser = rc
-		tarErrCh = ech
-		streamHash = sha256.New()
-	} else {
-		f, err := os.Open(filePath)
-		if err != nil {
-			return err
-		}
-		srcCloser = f
-		offset = accept.ResumeOffset
-		if offset < 0 || offset > fileSize {
-			offset = 0
-		}
-		if offset > 0 {
-			if _, err := f.Seek(offset, io.SeekStart); err != nil {
-				_ = f.Close()
-				return err
-			}
-		}
-		src = f
-	}
-	if srcCloser != nil {
-		defer srcCloser.Close()
-	}
-
-	totalForBar := fileSize
-	if totalForBar < 0 {
-		totalForBar = 0
-	}
-	board := NewTransferBoard("P2P Send → "+fileName, transportBadge, 1, totalForBar)
-	stream := board.AddStream(fileName, totalForBar)
-	if offset > 0 {
-		board.MarkResumed(stream, offset)
-	}
-	rl := newRateLimiter(bwLimit)
-
-	var bw *bufio.Writer
-	if directConn != nil {
-		bw = bufio.NewWriterSize(directConn, 512*1024)
-	}
-
-	buf := make([]byte, p2pChunkSize)
-	var chunkIdx uint64
-	var sentBytes int64 = offset
+	attempts := 0
 	for {
 		if ctx.Err() != nil {
-			board.FinishStream(stream, ctx.Err())
-			board.Close()
 			return ctx.Err()
 		}
-		n, rerr := src.Read(buf)
-		if n > 0 {
-			if streamHash != nil {
-				_, _ = streamHash.Write(buf[:n])
-			}
-			if rl != nil {
-				if werr := rl.Wait(ctx, n); werr != nil {
-					board.FinishStream(stream, werr)
-					board.Close()
-					return werr
+		if attempts > maxRetries {
+			return fmt.Errorf("exceeded max reconnect attempts (%d)", maxRetries)
+		}
+
+		// Fresh ephemeral Post-Quantum X-Wing + P-256 keys per handshake (forward secrecy on every reconnect!)
+		dkPQ, err := mlkem.GenerateKey768()
+		if err != nil {
+			return err
+		}
+		ekPQBytes := dkPQ.EncapsulationKey().Bytes()
+		skX, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			return err
+		}
+		pkXBytes := skX.PublicKey().Bytes()
+		skP256, err := ecdh.P256().GenerateKey(rand.Reader)
+		if err != nil {
+			return err
+		}
+		pkP256Bytes := skP256.PublicKey().Bytes()
+
+		// Fresh local TCP listener (automatically picks up new LAN IP after Wi-Fi/5G switch!)
+		var ln net.Listener
+		var lanAddrs []string
+		if !opts.NoLAN || opts.LANOnly {
+			if l, err := net.Listen("tcp", "0.0.0.0:0"); err == nil {
+				ln = l
+				port := ln.Addr().(*net.TCPAddr).Port
+				lanAddrs = collectLANAddrs(port)
+				if len(lanAddrs) == 0 {
+					lanAddrs = []string{fmt.Sprintf("127.0.0.1:%d", port)}
 				}
 			}
-			frame, err := makeEncryptedChunkFrame(aead, chunkIdx, sentBytes, buf[:n])
-			if err != nil {
-				board.FinishStream(stream, err)
-				board.Close()
-				return err
+		}
+		if opts.LANOnly && ln == nil {
+			return fmt.Errorf("failed to bind local TCP listener for --lan mode")
+		}
+
+		ekB64 := base64.StdEncoding.EncodeToString(ekPQBytes)
+		pkB64 := base64.StdEncoding.EncodeToString(pkXBytes)
+		p256B64 := base64.StdEncoding.EncodeToString(pkP256Bytes)
+
+		hello := p2pHelloMsg{
+			Type:       "hello",
+			FileName:   fileName,
+			FileSize:   fileSize,
+			FileSHA256: sumHex,
+			IsArchive:  isDir,
+			Streaming:  isDir || isStdin,
+			KeepOpen:   opts.KeepOpen,
+			MLKEMEncap: ekB64,
+			X25519Pub:  pkB64,
+			P256Pub:    p256B64,
+			LANAddrs:   lanAddrs,
+			AuthMAC:    computeAuthMAC(authKey, "sender", ekB64+":"+pkB64+":"+p256B64+":"+sumHex),
+		}
+		helloBytes, _ := json.Marshal(hello)
+
+		beaconCtx, stopBeacon := context.WithCancel(ctx)
+		if ln != nil {
+			go broadcastLANBeacon(beaconCtx, roomID, lanAddrs)
+		}
+
+		var ws *websocket.Conn
+		var wsWriteMu sync.Mutex
+		sendWS := func(msgType int, data []byte) error {
+			if ws == nil {
+				return fmt.Errorf("no relay websocket")
 			}
+			wsWriteMu.Lock()
+			defer wsWriteMu.Unlock()
+			_ = ws.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			return ws.WriteMessage(msgType, data)
+		}
+
+		cleanupAttempt := func() {
+			stopBeacon()
+			if ln != nil {
+				_ = ln.Close()
+			}
+			if ws != nil {
+				_ = ws.Close()
+			}
+		}
+
+		if !opts.LANOnly {
+			wsURL := relayWSURLWithOpts(opts.Relay, roomID, "sender", opts.KeepOpen)
+			cws, _, err := dialer.DialContext(ctx, wsURL, http.Header{"User-Agent": []string{"pockd/" + Version}})
+			if err != nil {
+				cleanupAttempt()
+				if attempts == 0 && ctx.Err() != nil {
+					return err
+				}
+				if board != nil {
+					board.SetBadge("↻ Reconnecting to relay...")
+				}
+				attempts++
+				if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
+					return berr
+				}
+				continue
+			}
+			ws = cws
+			_ = sendWS(websocket.TextMessage, helloBytes)
+		}
+
+		// Wait for receiver ACCEPT (or reject, or reconnect on relay drop)
+		var directConn net.Conn
+		var accept p2pAcceptMsg
+		var waitErr error
+		rejected := false
+
+		if opts.LANOnly {
+			connCh := make(chan net.Conn, 1)
+			errCh := make(chan error, 1)
+			go func() {
+				c, e := ln.Accept()
+				if e != nil {
+					errCh <- e
+				} else {
+					connCh <- c
+				}
+			}()
+			select {
+			case <-ctx.Done():
+				cleanupAttempt()
+				return ctx.Err()
+			case waitErr = <-errCh:
+			case directConn = <-connCh:
+				stopBeacon()
+				if err := writeTCPFrame(directConn, helloBytes); err != nil {
+					waitErr = err
+				} else if accRaw, err := readTCPFrame(directConn); err != nil {
+					waitErr = err
+				} else if err := json.Unmarshal(accRaw, &accept); err != nil {
+					waitErr = err
+				} else if accept.Type == "reject" {
+					rejected = true
+				}
+			}
+		} else {
+			lanConnCh := make(chan net.Conn, 1)
+			if ln != nil {
+				go func() {
+					c, e := ln.Accept()
+					if e == nil {
+						lanConnCh <- c
+					}
+				}()
+			}
+			for {
+				mt, msg, err := ws.ReadMessage()
+				if err != nil {
+					waitErr = err
+					break
+				}
+				if mt != websocket.TextMessage {
+					continue
+				}
+				var probe struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(msg, &probe) != nil {
+					continue
+				}
+				switch probe.Type {
+				case "peer_joined", "hello_req":
+					_ = sendWS(websocket.TextMessage, helloBytes)
+				case "peer_disconnected":
+					if board != nil {
+						board.SetBadge("↻ Peer offline — waiting to resume...")
+					}
+				case "reject":
+					rejected = true
+					break
+				case "accept":
+					if err := json.Unmarshal(msg, &accept); err != nil {
+						waitErr = err
+					}
+					goto gotAccept
+				}
+				if rejected {
+					break
+				}
+			}
+		gotAccept:
+			stopBeacon()
+			if waitErr == nil && !rejected && accept.UseDirectLAN {
+				select {
+				case directConn = <-lanConnCh:
+				case <-time.After(3 * time.Second):
+				}
+			}
+		}
+
+		if rejected {
 			if directConn != nil {
-				if err := writeTCPFrame(bw, frame); err != nil {
-					board.FinishStream(stream, err)
-					board.Close()
-					return err
+				_ = directConn.Close()
+			}
+			cleanupAttempt()
+			if opts.KeepOpen {
+				if !globalQuiet && !globalJSON {
+					fmt.Printf("  %s Receiver declined transfer — room staying open (--keep-open)\n", cYellow("!"))
 				}
+				continue
+			}
+			return errTransferDeclined
+		}
+
+		if waitErr != nil {
+			if directConn != nil {
+				_ = directConn.Close()
+			}
+			cleanupAttempt()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if board != nil {
+				board.SetBadge("↻ Relay interrupted — reconnecting...")
+			}
+			attempts++
+			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
+				return berr
+			}
+			continue
+		}
+
+		// Negotiate AEAD cipher
+		var aead cipher.AEAD
+		var cryptoLabel string
+		var hsErr error
+		if accept.Cipher == "p256-aesgcm" {
+			wantMAC := computeAuthMAC(authKey, "receiver", accept.P256Pub)
+			if !hmac.Equal([]byte(accept.AuthMAC), []byte(wantMAC)) {
+				hsErr = fmt.Errorf("security error: browser handshake MAC mismatch")
+			} else if peerBytes, err := base64.StdEncoding.DecodeString(accept.P256Pub); err != nil {
+				hsErr = err
+			} else if peerPub, err := ecdh.P256().NewPublicKey(peerBytes); err != nil {
+				hsErr = err
+			} else if ss, err := skP256.ECDH(peerPub); err != nil {
+				hsErr = err
+			} else if key, err := deriveP256SessionKey(ss, opts.Code); err != nil {
+				hsErr = err
+			} else if blk, err := aes.NewCipher(key); err != nil {
+				hsErr = err
 			} else {
-				if err := sendWS(websocket.BinaryMessage, frame); err != nil {
-					board.FinishStream(stream, err)
-					board.Close()
+				aead, hsErr = cipher.NewGCM(blk)
+				cryptoLabel = "Browser P-256 AES-256-GCM E2EE"
+			}
+		} else {
+			wantMAC := computeAuthMAC(authKey, "receiver", accept.MLKEMCT+":"+accept.X25519Pub)
+			if !hmac.Equal([]byte(accept.AuthMAC), []byte(wantMAC)) {
+				hsErr = fmt.Errorf("security error: receiver handshake MAC mismatch")
+			} else if ctPQ, err := base64.StdEncoding.DecodeString(accept.MLKEMCT); err != nil {
+				hsErr = err
+			} else if ssPQ, err := dkPQ.Decapsulate(ctPQ); err != nil {
+				hsErr = fmt.Errorf("ML-KEM-768 decapsulate failed: %w", err)
+			} else if peerXBytes, err := base64.StdEncoding.DecodeString(accept.X25519Pub); err != nil {
+				hsErr = err
+			} else if peerX, err := ecdh.X25519().NewPublicKey(peerXBytes); err != nil {
+				hsErr = err
+			} else if ssCl, err := skX.ECDH(peerX); err != nil {
+				hsErr = err
+			} else if sessionKey, err := deriveXWingSessionKey(ssPQ, ssCl, opts.Code); err != nil {
+				hsErr = err
+			} else {
+				aead, hsErr = chacha20poly1305.NewX(sessionKey)
+				cryptoLabel = "X-Wing PQ-E2EE"
+			}
+		}
+		if hsErr != nil {
+			if directConn != nil {
+				_ = directConn.Close()
+			}
+			cleanupAttempt()
+			return hsErr
+		}
+
+		transportBadge := "🔒 Blind Relay · " + cryptoLabel
+		if directConn != nil {
+			if opts.LANOnly {
+				transportBadge = "⚡ Offline LAN TCP · " + cryptoLabel
+			} else {
+				transportBadge = "⚡ Direct LAN TCP · " + cryptoLabel
+			}
+		}
+
+		// Verify receiver's resume prefix hash so peers resolve any diff cleanly!
+		offset := accept.ResumeOffset
+		needResumeAck := offset > 0 && accept.Cipher != "p256-aesgcm"
+		if isStdin || isDir || offset < 0 || (fileSize >= 0 && offset > fileSize) {
+			offset = 0
+		} else if offset > 0 && accept.ResumePrefixSHA256 != "" {
+			localPrefix, perr := filePrefixSHA256(opts.FilePath, offset)
+			if perr != nil || localPrefix != accept.ResumePrefixSHA256 {
+				// Prefix diverged on either side -> cleanly reset to 0!
+				offset = 0
+			}
+		}
+
+		var src io.Reader
+		var srcCloser io.Closer
+		var tarErrCh <-chan error
+		var streamHash hash.Hash
+		var openErr error
+
+		if isStdin {
+			src = os.Stdin
+			streamHash = sha256.New()
+		} else if isDir {
+			rc, ech := streamDirAsTarGz(ctx, opts.FilePath)
+			src = rc
+			srcCloser = rc
+			tarErrCh = ech
+			streamHash = sha256.New()
+		} else {
+			f, err := os.Open(opts.FilePath)
+			if err != nil {
+				openErr = err
+			} else {
+				srcCloser = f
+				if offset > 0 {
+					if _, err := f.Seek(offset, io.SeekStart); err != nil {
+						_ = f.Close()
+						openErr = err
+					}
+				}
+				src = f
+			}
+		}
+		if openErr != nil {
+			if directConn != nil {
+				_ = directConn.Close()
+			}
+			cleanupAttempt()
+			return openErr
+		}
+
+		totalForBar := fileSize
+		if totalForBar < 0 {
+			totalForBar = 0
+		}
+		if board == nil {
+			board = NewTransferBoard("P2P Send → "+fileName, transportBadge, 1, totalForBar)
+			stream = board.AddStream(fileName, totalForBar)
+		} else {
+			board.SetBadge(transportBadge)
+		}
+		if offset > 0 && stream != nil && stream.Current < offset {
+			board.MarkResumed(stream, offset-stream.Current)
+		}
+		rl := newRateLimiter(opts.BWLimit)
+
+		var bw *bufio.Writer
+		if directConn != nil {
+			bw = bufio.NewWriterSize(directConn, 512*1024)
+		}
+
+		// Background WS watcher: detects peer_disconnected / done while streaming over TCP or WS
+		peerGoneCh := make(chan struct{}, 1)
+		ackDoneCh := make(chan struct{}, 1)
+		if ws != nil {
+			go func(curWS *websocket.Conn) {
+				for {
+					mt, msg, err := curWS.ReadMessage()
+					if err != nil {
+						select {
+						case peerGoneCh <- struct{}{}:
+						default:
+						}
+						return
+					}
+					if mt == websocket.TextMessage {
+						txt := string(msg)
+						if strings.Contains(txt, `"done"`) {
+							select {
+							case ackDoneCh <- struct{}{}:
+							default:
+							}
+							return
+						}
+						if strings.Contains(txt, `"peer_disconnected"`) {
+							select {
+							case peerGoneCh <- struct{}{}:
+							default:
+							}
+							return
+						}
+					}
+				}
+			}(ws)
+		}
+
+		sendFrame := func(frame []byte) error {
+			if directConn != nil {
+				_ = directConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+				if err := writeTCPFrame(bw, frame); err != nil {
 					return err
 				}
+				return bw.Flush()
 			}
-			chunkIdx++
-			sentBytes += int64(n)
-			board.AddProgress(stream, int64(n))
+			return sendWS(websocket.BinaryMessage, frame)
 		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			board.FinishStream(stream, rerr)
-			board.Close()
-			return rerr
-		}
-	}
-	if tarErrCh != nil {
-		if terr := <-tarErrCh; terr != nil {
-			board.FinishStream(stream, terr)
-			board.Close()
-			return terr
-		}
-	}
 
-	// Send EOF frame (embed computed SHA-256 for streaming/folder/stdin sources)
-	eofFrame := []byte{0x02}
-	if streamHash != nil {
-		eofFrame = append(eofFrame, streamHash.Sum(nil)...)
-	} else if sumHex != "" {
-		if rawSum, err := hex.DecodeString(sumHex); err == nil {
-			eofFrame = append(eofFrame, rawSum...)
+		var sendErr error
+		if needResumeAck {
+			sendErr = sendFrame(makeResumeAckFrame(offset))
 		}
-	}
-	if directConn != nil {
-		_ = writeTCPFrame(bw, eofFrame)
-		_ = bw.Flush()
-		// Wait briefly for receiver done ACK over TCP (in --lan mode) or WS
-		if lanOnly {
-			_ = directConn.SetReadDeadline(time.Now().Add(15 * time.Second))
-			_, _ = readTCPFrame(directConn)
-		}
-	} else {
-		_ = sendWS(websocket.BinaryMessage, eofFrame)
-	}
 
-	if ws != nil {
-		_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
-		for {
-			mt, msg, err := ws.ReadMessage()
-			if err != nil {
+		buf := make([]byte, chunkSize)
+		var chunkIdx uint64
+		sentBytes := offset
+		var lastCheckpoint int64 = offset
+
+		for sendErr == nil {
+			if ctx.Err() != nil {
+				sendErr = ctx.Err()
 				break
 			}
-			if mt == websocket.TextMessage && strings.Contains(string(msg), `"done"`) {
+			// If receiver disconnected mid-transfer, break cleanly into reconnect loop!
+			select {
+			case <-peerGoneCh:
+				sendErr = fmt.Errorf("peer disconnected mid-transfer")
+				continue
+			default:
+			}
+			n, rerr := src.Read(buf)
+			if n > 0 {
+				if rl != nil {
+					if werr := rl.Wait(ctx, n); werr != nil {
+						sendErr = werr
+						break
+					}
+				}
+				if streamHash != nil {
+					_, _ = streamHash.Write(buf[:n])
+				}
+				frame, err := makeEncryptedChunkFrame(aead, chunkIdx, sentBytes, buf[:n])
+				if err != nil {
+					sendErr = err
+					break
+				}
+				if err := sendFrame(frame); err != nil {
+					sendErr = err
+					break
+				}
+				chunkIdx++
+				sentBytes += int64(n)
+				board.AddProgress(stream, int64(n))
+				// Periodically checkpoint opaque byte offset to durable relay room
+				if ws != nil && sentBytes-lastCheckpoint >= 1<<20 {
+					lastCheckpoint = sentBytes
+					_ = sendWS(websocket.TextMessage, []byte(fmt.Sprintf(`{"type":"progress","offset":%d}`, sentBytes)))
+				}
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				sendErr = rerr
 				break
 			}
 		}
-	}
+		if srcCloser != nil {
+			_ = srcCloser.Close()
+		}
+		if sendErr == nil && tarErrCh != nil {
+			sendErr = <-tarErrCh
+		}
 
-	board.FinishStream(stream, nil)
-	board.Close()
-	if globalJSON {
-		return printJSON(map[string]any{"ok": true, "file": fileName, "bytes": sentBytes, "transport": transportBadge})
+		// Send EOF frame & await receiver SHA-256 verification ACK
+		if sendErr == nil {
+			eofFrame := []byte{0x02}
+			if streamHash != nil {
+				eofFrame = append(eofFrame, streamHash.Sum(nil)...)
+			} else if sumHex != "" {
+				if rawSum, err := hex.DecodeString(sumHex); err == nil {
+					eofFrame = append(eofFrame, rawSum...)
+				}
+			}
+			sendErr = sendFrame(eofFrame)
+		}
+
+		ackReceived := false
+		if sendErr == nil {
+			if opts.LANOnly && directConn != nil {
+				_ = directConn.SetReadDeadline(time.Now().Add(15 * time.Second))
+				if _, err := readTCPFrame(directConn); err == nil {
+					ackReceived = true
+				}
+			} else if ws != nil {
+				select {
+				case <-ackDoneCh:
+					ackReceived = true
+				case <-peerGoneCh:
+					// If we already sent EOF over TCP, brief grace for done
+					select {
+					case <-ackDoneCh:
+						ackReceived = true
+					case <-time.After(150 * time.Millisecond):
+					}
+				case <-time.After(15 * time.Second):
+				case <-ctx.Done():
+				}
+			}
+		}
+
+		if directConn != nil {
+			_ = directConn.Close()
+		}
+
+		if sendErr != nil || (!ackReceived && !isStdin && !isDir && fileSize > 0) {
+			cleanupAttempt()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isStdin {
+				// Stdin pipes cannot be rewound
+				if sendErr != nil {
+					return sendErr
+				}
+				return fmt.Errorf("stdin stream interrupted before receiver ACK")
+			}
+			board.SetBadge(fmt.Sprintf("↻ Connection dropped at %s — waiting for peer to resume...", humanSize(sentBytes)))
+			attempts++
+			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
+				return berr
+			}
+			continue
+		}
+
+		// Success!
+		attempts = 0
+		deliveredCount++
+		if opts.OnDelivered != nil {
+			opts.OnDelivered(deliveredCount)
+		}
+
+		if opts.KeepOpen && !isStdin {
+			cleanupAttempt()
+			board.FinishStream(stream, nil)
+			board.Close()
+			board = nil
+			stream = nil
+			if !globalJSON {
+				fmt.Printf("  %s Delivered #%d %s (%s) · %s\n", cGreen("✓"), deliveredCount, cBold(fileName), humanSize(sentBytes), cDim(transportBadge))
+				fmt.Printf("  %s Room staying open (--keep-open) for next receiver (Ctrl+C to close)...\n", cCyan("◉"))
+			}
+			continue
+		}
+
+		// Close durable room cleanly when done
+		if ws != nil {
+			_ = sendWS(websocket.TextMessage, []byte(`{"type":"close_room"}`))
+		}
+		cleanupAttempt()
+		board.FinishStream(stream, nil)
+		board.Close()
+		board = nil
+		if globalJSON {
+			return printJSON(map[string]any{"ok": true, "file": fileName, "bytes": sentBytes, "transport": transportBadge})
+		}
+		fmt.Printf("  %s Delivered %s (%s) · %s\n", cGreen("✓"), cBold(fileName), humanSize(sentBytes), cDim(transportBadge))
+		return nil
 	}
-	fmt.Printf("  %s Delivered %s (%s) · %s\n", cGreen("✓"), cBold(fileName), humanSize(sentBytes), cDim(transportBadge))
-	return nil
 }
 
-// ── cmdReceive: Zero-Auth CLI/Browser Receiver, Auto-Extract & Offline LAN ───
+// ── Pre-Transfer Interactive Destination Prompt ──────────────────────────────
 
-func cmdReceive(ctx context.Context, args []string) error {
-	relay := os.Getenv("POCKD_RELAY")
-	if relay == "" {
-		relay = defaultDropRelay
+func promptReceiveDestination(hello p2pHelloMsg, defaultDest string, resumeOffset int64) (string, bool, error) {
+	sizeStr := "streaming"
+	if hello.FileSize >= 0 {
+		sizeStr = humanSize(hello.FileSize)
 	}
-	outPath := ""
-	resume := true
-	noLAN := false
-	lanOnly := false
-	keepRawArchive := false
-	var code string
+	kindLabel := "file"
+	if hello.IsArchive {
+		kindLabel = "folder archive"
+	}
+	fmt.Printf("\n  %s Incoming %s: %s (%s)\n", cCyan("↓"), kindLabel, cBold(hello.FileName), sizeStr)
+	if resumeOffset > 0 {
+		fmt.Printf("  %s Found partial download (%s) — will verify prefix & resume\n", cYellow("↻"), humanSize(resumeOffset))
+	}
+	fmt.Printf("  %s Save to [%s] (Enter=accept, path/dir=change, n=decline): ", cDim("│"), cGreen(defaultDest))
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", false, err
+	}
+	ans := strings.TrimSpace(line)
+	if ans == "" || strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes") {
+		return defaultDest, true, nil
+	}
+	if strings.EqualFold(ans, "n") || strings.EqualFold(ans, "no") || strings.EqualFold(ans, "q") {
+		return "", false, nil
+	}
+	if strings.HasPrefix(ans, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			ans = filepath.Join(home, ans[2:])
+		}
+	}
+	if st, err := os.Stat(ans); err == nil && st.IsDir() {
+		return filepath.Join(ans, filepath.Base(hello.FileName)), true, nil
+	}
+	if strings.HasSuffix(ans, string(os.PathSeparator)) || strings.HasSuffix(ans, "/") {
+		return filepath.Join(ans, filepath.Base(hello.FileName)), true, nil
+	}
+	return ans, true, nil
+}
+
+// cmdReceive parses CLI flags and runs the resilient zero-auth P2P receiver.
+func cmdReceive(ctx context.Context, args []string) error {
+	opts := p2pReceiveOpts{
+		Relay:  os.Getenv("POCKD_RELAY"),
+		Resume: true,
+	}
+	if opts.Relay == "" {
+		opts.Relay = defaultDropRelay
+	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--relay", "-r":
 			if i+1 < len(args) {
 				i++
-				relay = args[i]
+				opts.Relay = args[i]
 			}
 		case "-o", "--output":
 			if i+1 < len(args) {
 				i++
-				outPath = args[i]
+				opts.OutPath = args[i]
 			}
 		case "--no-resume":
-			resume = false
+			opts.Resume = false
 		case "--no-lan":
-			noLAN = true
+			opts.NoLAN = true
 		case "--lan":
-			lanOnly = true
+			opts.LANOnly = true
 		case "--raw":
-			keepRawArchive = true
+			opts.KeepRawArchive = true
+		case "-y", "--yes":
+			opts.AutoYes = true
 		default:
-			if !strings.HasPrefix(args[i], "-") && code == "" {
-				code = args[i]
+			if !strings.HasPrefix(args[i], "-") && opts.Code == "" {
+				opts.Code = args[i]
 			}
 		}
 	}
-	if code == "" {
-		return fmt.Errorf("usage: pockd receive [--lan|--no-lan] [--relay url] [-o path] [--raw] [--no-resume] <code>")
+	if opts.Code == "" {
+		return fmt.Errorf("usage: pockd receive [-o path] [-y|--yes] [--lan|--no-lan] [--relay url] [--raw] [--no-resume] <code>")
+	}
+	return runReceive(ctx, opts)
+}
+
+func runReceive(ctx context.Context, opts p2pReceiveOpts) error {
+	if opts.Relay == "" {
+		opts.Relay = defaultDropRelay
+	}
+	maxRetries := opts.MaxRetries
+	if maxRetries <= 0 {
+		maxRetries = 60
+	}
+	dialer := opts.Dialer
+	if dialer == nil {
+		dialer = &websocket.Dialer{HandshakeTimeout: 15 * time.Second}
 	}
 
-	roomID := deriveDropRoomID(code)
-	authKey := deriveDropAuthKey(code)
+	roomID := deriveDropRoomID(opts.Code)
+	authKey := deriveDropAuthKey(opts.Code)
 
-	var ws *websocket.Conn
-	var directConn net.Conn
-	var hello p2pHelloMsg
+	var chosenDest string
+	var destConfirmed bool
+	var board *TransferBoard
+	var stream *StreamItem
+	defer func() {
+		if board != nil {
+			board.Close()
+		}
+	}()
 
-	if lanOnly {
-		if !globalQuiet && !globalJSON {
-			fmt.Printf("  %s Listening on LAN for code %s (zero internet)...\n", cCyan("◌"), cBold(code))
+	attempts := 0
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		addrs, err := discoverLANPeer(ctx, roomID)
-		if err != nil {
-			return fmt.Errorf("LAN discovery failed: %w", err)
+		if attempts > maxRetries {
+			return fmt.Errorf("exceeded max reconnect attempts (%d)", maxRetries)
 		}
-		for _, a := range addrs {
-			if c, err := net.DialTimeout("tcp", a, 2*time.Second); err == nil {
-				directConn = c
-				defer directConn.Close()
+
+		var ws *websocket.Conn
+		var directConn net.Conn
+		var hello p2pHelloMsg
+		var waitErr error
+
+		cleanupAttempt := func() {
+			if directConn != nil {
+				_ = directConn.Close()
+			}
+			if ws != nil {
+				_ = ws.Close()
+			}
+		}
+
+		if opts.LANOnly {
+			if attempts == 0 && !globalQuiet && !globalJSON {
+				fmt.Printf("  %s Listening on LAN for code %s (zero internet)...\n", cCyan("◌"), cBold(opts.Code))
+			}
+			addrs, err := discoverLANPeer(ctx, roomID)
+			if err != nil {
+				return fmt.Errorf("LAN discovery failed: %w", err)
+			}
+			for _, a := range addrs {
+				if c, err := net.DialTimeout("tcp", a, 2*time.Second); err == nil {
+					directConn = c
+					break
+				}
+			}
+			if directConn == nil {
+				waitErr = fmt.Errorf("found LAN peer %v but could not connect via TCP", addrs)
+			} else if hRaw, err := readTCPFrame(directConn); err != nil {
+				waitErr = err
+			} else if err := json.Unmarshal(hRaw, &hello); err != nil {
+				waitErr = err
+			}
+		} else {
+			wsURL := relayWSURL(opts.Relay, roomID, "receiver")
+			cws, resp, err := dialer.DialContext(ctx, wsURL, http.Header{"User-Agent": []string{"pockd/" + Version}})
+			if err != nil {
+				// If room isn't open yet (404) or transient error, retry cleanly!
+				if attempts == 0 && !globalQuiet && !globalJSON && resp != nil && resp.StatusCode == http.StatusNotFound {
+					fmt.Printf("  %s Waiting for sender with code %s to open room...\n", cCyan("◌"), cBold(opts.Code))
+				}
+				if board != nil {
+					board.SetBadge("↻ Reconnecting to relay...")
+				}
+				attempts++
+				if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
+					return berr
+				}
+				continue
+			}
+			ws = cws
+			if attempts == 0 && !globalQuiet && !globalJSON {
+				fmt.Printf("  %s Looking for sender with code %s...\n", cCyan("◌"), cBold(opts.Code))
+			}
+			_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"hello_req"}`))
+			for {
+				mt, msg, err := ws.ReadMessage()
+				if err != nil {
+					waitErr = err
+					break
+				}
+				if mt != websocket.TextMessage {
+					continue
+				}
+				var probe struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(msg, &probe) != nil {
+					continue
+				}
+				if probe.Type == "peer_joined" {
+					_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"hello_req"}`))
+					continue
+				}
+				if probe.Type == "room_waiting" {
+					if board != nil {
+						board.SetBadge("↻ Room open — waiting for sender to rejoin...")
+					}
+					continue
+				}
+				if probe.Type == "hello" {
+					if err := json.Unmarshal(msg, &hello); err != nil {
+						waitErr = err
+					}
+					break
+				}
+			}
+		}
+
+		if waitErr != nil {
+			cleanupAttempt()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if board != nil {
+				board.SetBadge("↻ Reconnecting to sender...")
+			}
+			attempts++
+			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
+				return berr
+			}
+			continue
+		}
+
+		// Verify sender HMAC
+		wantMACv2 := computeAuthMAC(authKey, "sender", hello.MLKEMEncap+":"+hello.X25519Pub+":"+hello.P256Pub+":"+hello.FileSHA256)
+		wantMACv1 := computeAuthMAC(authKey, "sender", hello.MLKEMEncap+":"+hello.X25519Pub+":"+hello.FileSHA256)
+		wantMACBrowser := computeAuthMAC(authKey, "sender", hello.P256Pub+":"+hello.FileSHA256)
+		if !hmac.Equal([]byte(hello.AuthMAC), []byte(wantMACv2)) &&
+			!hmac.Equal([]byte(hello.AuthMAC), []byte(wantMACv1)) &&
+			!hmac.Equal([]byte(hello.AuthMAC), []byte(wantMACBrowser)) {
+			cleanupAttempt()
+			return fmt.Errorf("security error: sender code verification failed")
+		}
+
+		// Resolve destination & prompt user BEFORE starting transfer (first attempt only!)
+		if !destConfirmed {
+			defaultDest := filepath.Base(hello.FileName)
+			if opts.OutPath != "" {
+				defaultDest = opts.OutPath
+				if st, err := os.Stat(defaultDest); err == nil && st.IsDir() {
+					defaultDest = filepath.Join(defaultDest, filepath.Base(hello.FileName))
+				}
+			}
+			var existingOff int64
+			if opts.Resume && !hello.Streaming && hello.FileSize > 0 {
+				if st, err := os.Stat(defaultDest + ".pockpart"); err == nil && st.Size() > 0 && st.Size() < hello.FileSize {
+					existingOff = st.Size()
+				}
+			}
+
+			shouldPrompt := opts.OutPath == "" && !opts.AutoYes && !globalJSON && !globalQuiet &&
+				(opts.PromptDest != nil || term.IsTerminal(int(os.Stdin.Fd())))
+			if shouldPrompt {
+				promptFn := opts.PromptDest
+				if promptFn == nil {
+					promptFn = promptReceiveDestination
+				}
+				picked, ok, perr := promptFn(hello, defaultDest, existingOff)
+				if perr != nil {
+					cleanupAttempt()
+					return perr
+				}
+				if !ok {
+					if opts.LANOnly && directConn != nil {
+						_ = writeTCPFrame(directConn, []byte(`{"type":"reject"}`))
+					} else if ws != nil {
+						_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"reject"}`))
+					}
+					cleanupAttempt()
+					if !globalQuiet {
+						fmt.Printf("  %s Declined %s\n", cDim("·"), hello.FileName)
+					}
+					return errTransferDeclined
+				}
+				chosenDest = picked
+			} else {
+				chosenDest = defaultDest
+			}
+			destConfirmed = true
+		}
+
+		if err := os.MkdirAll(filepath.Dir(chosenDest), 0o755); err != nil {
+			cleanupAttempt()
+			return err
+		}
+		partPath := chosenDest + ".pockpart"
+		var resumeOffset int64
+		var resumePrefixSHA string
+		if opts.Resume && !hello.Streaming && hello.FileSize > 0 {
+			if st, err := os.Stat(partPath); err == nil && st.Size() > 0 && st.Size() < hello.FileSize {
+				resumeOffset = st.Size()
+				if psha, err := filePrefixSHA256(partPath, resumeOffset); err == nil {
+					resumePrefixSHA = psha
+				}
+			}
+		}
+
+		// Negotiate fresh X-Wing (or Browser P-256) keys
+		var aead cipher.AEAD
+		var accept p2pAcceptMsg
+		var cryptoLabel string
+		accept.Type = "accept"
+		accept.ResumeOffset = resumeOffset
+		accept.ResumePrefixSHA256 = resumePrefixSHA
+
+		var hsErr error
+		if hello.MLKEMEncap != "" && hello.X25519Pub != "" {
+			if ekBytes, err := base64.StdEncoding.DecodeString(hello.MLKEMEncap); err != nil {
+				hsErr = err
+			} else if ek, err := mlkem.NewEncapsulationKey768(ekBytes); err != nil {
+				hsErr = fmt.Errorf("invalid ML-KEM-768 key: %w", err)
+			} else if skX, err := ecdh.X25519().GenerateKey(rand.Reader); err != nil {
+				hsErr = err
+			} else if peerXBytes, err := base64.StdEncoding.DecodeString(hello.X25519Pub); err != nil {
+				hsErr = err
+			} else if peerX, err := ecdh.X25519().NewPublicKey(peerXBytes); err != nil {
+				hsErr = err
+			} else if ssCl, err := skX.ECDH(peerX); err != nil {
+				hsErr = err
+			} else {
+				ssPQ, ctPQ := ek.Encapsulate()
+				if sessionKey, err := deriveXWingSessionKey(ssPQ, ssCl, opts.Code); err != nil {
+					hsErr = err
+				} else if a, err := chacha20poly1305.NewX(sessionKey); err != nil {
+					hsErr = err
+				} else {
+					aead = a
+					ctB64 := base64.StdEncoding.EncodeToString(ctPQ)
+					pkB64 := base64.StdEncoding.EncodeToString(skX.PublicKey().Bytes())
+					accept.Cipher = "xwing-xchacha20"
+					accept.MLKEMCT = ctB64
+					accept.X25519Pub = pkB64
+					accept.AuthMAC = computeAuthMAC(authKey, "receiver", ctB64+":"+pkB64)
+					cryptoLabel = "X-Wing PQ-E2EE"
+				}
+			}
+		} else if hello.P256Pub != "" {
+			if skP, err := ecdh.P256().GenerateKey(rand.Reader); err != nil {
+				hsErr = err
+			} else if peerBytes, err := base64.StdEncoding.DecodeString(hello.P256Pub); err != nil {
+				hsErr = err
+			} else if peerPub, err := ecdh.P256().NewPublicKey(peerBytes); err != nil {
+				hsErr = err
+			} else if ss, err := skP.ECDH(peerPub); err != nil {
+				hsErr = err
+			} else if key, err := deriveP256SessionKey(ss, opts.Code); err != nil {
+				hsErr = err
+			} else if blk, err := aes.NewCipher(key); err != nil {
+				hsErr = err
+			} else if a, err := cipher.NewGCM(blk); err != nil {
+				hsErr = err
+			} else {
+				aead = a
+				pB64 := base64.StdEncoding.EncodeToString(skP.PublicKey().Bytes())
+				accept.Cipher = "p256-aesgcm"
+				accept.P256Pub = pB64
+				accept.AuthMAC = computeAuthMAC(authKey, "receiver", pB64)
+				cryptoLabel = "Browser P-256 AES-256-GCM E2EE"
+			}
+		} else {
+			hsErr = fmt.Errorf("sender did not advertise a supported key exchange")
+		}
+		if hsErr != nil {
+			cleanupAttempt()
+			return hsErr
+		}
+
+		if !opts.LANOnly && !opts.NoLAN && directConn == nil {
+			for _, addr := range hello.LANAddrs {
+				if c, err := net.DialTimeout("tcp", addr, 450*time.Millisecond); err == nil {
+					directConn = c
+					break
+				}
+			}
+		}
+		accept.UseDirectLAN = directConn != nil
+
+		transportBadge := "🔒 Blind Relay · " + cryptoLabel
+		if directConn != nil {
+			if opts.LANOnly {
+				transportBadge = "⚡ Offline LAN TCP · " + cryptoLabel
+			} else {
+				transportBadge = "⚡ Direct LAN TCP · " + cryptoLabel
+			}
+		}
+
+		accBytes, _ := json.Marshal(accept)
+		var accErr error
+		if opts.LANOnly {
+			accErr = writeTCPFrame(directConn, accBytes)
+		} else {
+			accErr = ws.WriteMessage(websocket.TextMessage, accBytes)
+		}
+		if accErr != nil {
+			cleanupAttempt()
+			attempts++
+			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
+				return berr
+			}
+			continue
+		}
+
+		var f *os.File
+		var ferr error
+		if resumeOffset > 0 {
+			f, ferr = os.OpenFile(partPath, os.O_WRONLY|os.O_APPEND, 0o644)
+		} else {
+			f, ferr = os.Create(partPath)
+		}
+		if ferr != nil {
+			cleanupAttempt()
+			return ferr
+		}
+
+		totalBar := hello.FileSize
+		if totalBar < 0 {
+			totalBar = 0
+		}
+		if board == nil {
+			board = NewTransferBoard("P2P Receive ← "+hello.FileName, transportBadge, 1, totalBar)
+			stream = board.AddStream(hello.FileName, totalBar)
+		} else {
+			board.SetBadge(transportBadge)
+		}
+		if resumeOffset > 0 && stream != nil && stream.Current < resumeOffset {
+			board.MarkResumed(stream, resumeOffset-stream.Current)
+		}
+
+		var br *bufio.Reader
+		if directConn != nil {
+			br = bufio.NewReaderSize(directConn, 512*1024)
+		}
+
+		received := resumeOffset
+		var recvErr error
+		var eofSHA []byte
+		gotEOF := false
+
+		for {
+			var frame []byte
+			if directConn != nil {
+				_ = directConn.SetReadDeadline(time.Now().Add(45 * time.Second))
+				frame, recvErr = readTCPFrame(br)
+			} else {
+				_ = ws.SetReadDeadline(time.Now().Add(45 * time.Second))
+				var mt int
+				mt, frame, recvErr = ws.ReadMessage()
+				if recvErr == nil && mt != websocket.BinaryMessage {
+					if strings.Contains(string(frame), `"peer_disconnected"`) {
+						recvErr = fmt.Errorf("sender disconnected mid-transfer")
+						break
+					}
+					continue
+				}
+			}
+			if recvErr != nil {
 				break
 			}
-		}
-		if directConn == nil {
-			return fmt.Errorf("found LAN peer %v but could not connect via TCP", addrs)
-		}
-		hRaw, err := readTCPFrame(directConn)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(hRaw, &hello); err != nil {
-			return err
-		}
-	} else {
-		wsURL := relayWSURL(relay, roomID, "receiver")
-		dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second}
-		cws, resp, err := dialer.DialContext(ctx, wsURL, http.Header{"User-Agent": []string{"pockd/" + Version}})
-		if err != nil {
-			status := ""
-			if resp != nil {
-				status = fmt.Sprintf(" (HTTP %d)", resp.StatusCode)
+			kind, _, off, payload, oerr := openEncryptedChunkFrame(aead, frame)
+			if oerr != nil {
+				recvErr = fmt.Errorf("decryption/integrity failure: %w", oerr)
+				break
 			}
-			return fmt.Errorf("connect relay %s%s: %w", relay, status, err)
-		}
-		ws = cws
-		defer ws.Close()
-		if !globalQuiet && !globalJSON {
-			fmt.Printf("  %s Looking for sender with code %s...\n", cCyan("◌"), cBold(code))
-		}
-		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"hello_req"}`))
-		for {
-			mt, msg, err := ws.ReadMessage()
-			if err != nil {
-				return fmt.Errorf("failed waiting for sender: %w", err)
-			}
-			if mt != websocket.TextMessage {
+			if kind == 0x03 {
+				// Sender's verified resume_ack: if acceptedOffset == 0, local prefix diverged -> cleanly reset!
+				if off == 0 && received > 0 {
+					_ = f.Close()
+					f, ferr = os.Create(partPath)
+					if ferr != nil {
+						recvErr = ferr
+						break
+					}
+					received = 0
+					if board != nil {
+						board.SetBadge("↻ Prefix changed — restarting cleanly · " + transportBadge)
+					}
+				}
 				continue
 			}
-			var probe struct {
-				Type string `json:"type"`
+			if kind == 0x02 {
+				eofSHA = payload
+				gotEOF = true
+				break
 			}
-			if json.Unmarshal(msg, &probe) != nil || probe.Type != "hello" {
-				continue
+			if off != received {
+				recvErr = fmt.Errorf("chunk offset mismatch (got %d, want %d)", off, received)
+				break
 			}
-			if err := json.Unmarshal(msg, &hello); err != nil {
+			if _, werr := f.Write(payload); werr != nil {
+				recvErr = werr
+				break
+			}
+			received += int64(len(payload))
+			board.AddProgress(stream, int64(len(payload)))
+		}
+		_ = f.Sync()
+		_ = f.Close()
+
+		if !gotEOF {
+			cleanupAttempt()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if hello.Streaming {
+				return fmt.Errorf("streaming transfer interrupted: %w", recvErr)
+			}
+			board.SetBadge(fmt.Sprintf("↻ Connection dropped at %s — reconnecting to resume...", humanSize(received)))
+			attempts++
+			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
+				return berr
+			}
+			continue
+		}
+
+		// Verify end-to-end SHA-256 across the complete file!
+		gotSHA, err := fileSHA256(partPath)
+		if err != nil {
+			cleanupAttempt()
+			return err
+		}
+		wantSHA := hello.FileSHA256
+		if wantSHA == "" && len(eofSHA) == 32 {
+			wantSHA = hex.EncodeToString(eofSHA)
+		}
+		if wantSHA != "" && gotSHA != wantSHA {
+			cleanupAttempt()
+			return fmt.Errorf("SHA-256 verification failed (expected %s, got %s)", wantSHA[:12], gotSHA[:12])
+		}
+
+		finalDest := chosenDest
+		extractedCount := 0
+		if hello.IsArchive && !opts.KeepRawArchive {
+			extractDir := filepath.Dir(chosenDest)
+			if opts.OutPath != "" {
+				if st, err := os.Stat(opts.OutPath); err == nil && st.IsDir() {
+					extractDir = opts.OutPath
+				}
+			}
+			cnt, xerr := extractTarGzSafe(partPath, extractDir)
+			_ = os.Remove(partPath)
+			if xerr != nil {
+				cleanupAttempt()
+				return xerr
+			}
+			extractedCount = cnt
+			finalDest = filepath.Join(extractDir, strings.TrimSuffix(filepath.Base(hello.FileName), ".tar.gz"))
+		} else {
+			if err := os.Rename(partPath, chosenDest); err != nil {
+				cleanupAttempt()
 				return err
 			}
-			break
 		}
-	}
 
-	// Verify sender HMAC (supports both CLI multi-key hello and Browser P-256 hello)
-	wantMACv2 := computeAuthMAC(authKey, "sender", hello.MLKEMEncap+":"+hello.X25519Pub+":"+hello.P256Pub+":"+hello.FileSHA256)
-	wantMACv1 := computeAuthMAC(authKey, "sender", hello.MLKEMEncap+":"+hello.X25519Pub+":"+hello.FileSHA256)
-	wantMACBrowser := computeAuthMAC(authKey, "sender", hello.P256Pub+":"+hello.FileSHA256)
-	if !hmac.Equal([]byte(hello.AuthMAC), []byte(wantMACv2)) &&
-		!hmac.Equal([]byte(hello.AuthMAC), []byte(wantMACv1)) &&
-		!hmac.Equal([]byte(hello.AuthMAC), []byte(wantMACBrowser)) {
-		return fmt.Errorf("security error: sender code verification failed")
-	}
+		if opts.LANOnly && directConn != nil {
+			_ = writeTCPFrame(directConn, []byte(`{"type":"done"}`))
+		} else if ws != nil {
+			_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"done"}`))
+		}
+		cleanupAttempt()
+		board.FinishStream(stream, nil)
+		board.Close()
+		board = nil
 
-	// Choose X-Wing PQ-E2EE when sender provides ML-KEM-768, else P-256 AES-256-GCM (Browser sender)
-	var aead cipher.AEAD
-	var accept p2pAcceptMsg
-	var cryptoLabel string
-	accept.Type = "accept"
-
-	if hello.MLKEMEncap != "" && hello.X25519Pub != "" {
-		ekBytes, err := base64.StdEncoding.DecodeString(hello.MLKEMEncap)
-		if err != nil {
-			return err
+		if globalJSON {
+			return printJSON(map[string]any{"ok": true, "file": finalDest, "bytes": received, "sha256": gotSHA, "extracted_files": extractedCount, "transport": transportBadge})
 		}
-		ek, err := mlkem.NewEncapsulationKey768(ekBytes)
-		if err != nil {
-			return fmt.Errorf("invalid ML-KEM-768 key: %w", err)
-		}
-		ssPQ, ctPQ := ek.Encapsulate()
-		skX, err := ecdh.X25519().GenerateKey(rand.Reader)
-		if err != nil {
-			return err
-		}
-		peerXBytes, err := base64.StdEncoding.DecodeString(hello.X25519Pub)
-		if err != nil {
-			return err
-		}
-		peerX, err := ecdh.X25519().NewPublicKey(peerXBytes)
-		if err != nil {
-			return err
-		}
-		ssCl, err := skX.ECDH(peerX)
-		if err != nil {
-			return err
-		}
-		sessionKey, err := deriveXWingSessionKey(ssPQ, ssCl, code)
-		if err != nil {
-			return err
-		}
-		aead, err = chacha20poly1305.NewX(sessionKey)
-		if err != nil {
-			return err
-		}
-		ctB64 := base64.StdEncoding.EncodeToString(ctPQ)
-		pkB64 := base64.StdEncoding.EncodeToString(skX.PublicKey().Bytes())
-		accept.Cipher = "xwing-xchacha20"
-		accept.MLKEMCT = ctB64
-		accept.X25519Pub = pkB64
-		accept.AuthMAC = computeAuthMAC(authKey, "receiver", ctB64+":"+pkB64)
-		cryptoLabel = "X-Wing PQ-E2EE"
-	} else if hello.P256Pub != "" {
-		skP, err := ecdh.P256().GenerateKey(rand.Reader)
-		if err != nil {
-			return err
-		}
-		peerBytes, err := base64.StdEncoding.DecodeString(hello.P256Pub)
-		if err != nil {
-			return err
-		}
-		peerPub, err := ecdh.P256().NewPublicKey(peerBytes)
-		if err != nil {
-			return err
-		}
-		ss, err := skP.ECDH(peerPub)
-		if err != nil {
-			return err
-		}
-		key, err := deriveP256SessionKey(ss, code)
-		if err != nil {
-			return err
-		}
-		blk, err := aes.NewCipher(key)
-		if err != nil {
-			return err
-		}
-		aead, err = cipher.NewGCM(blk)
-		if err != nil {
-			return err
-		}
-		pB64 := base64.StdEncoding.EncodeToString(skP.PublicKey().Bytes())
-		accept.Cipher = "p256-aesgcm"
-		accept.P256Pub = pB64
-		accept.AuthMAC = computeAuthMAC(authKey, "receiver", pB64)
-		cryptoLabel = "Browser P-256 AES-256-GCM E2EE"
-	} else {
-		return fmt.Errorf("sender did not advertise a supported key exchange")
-	}
-
-	dest := filepath.Base(hello.FileName)
-	if outPath != "" {
-		dest = outPath
-		if st, err := os.Stat(dest); err == nil && st.IsDir() {
-			dest = filepath.Join(dest, filepath.Base(hello.FileName))
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
-	}
-	partPath := dest + ".pockpart"
-	var resumeOffset int64
-	if resume && !hello.Streaming && hello.FileSize > 0 {
-		if st, err := os.Stat(partPath); err == nil && st.Size() > 0 && st.Size() < hello.FileSize {
-			resumeOffset = st.Size()
-		}
-	}
-	accept.ResumeOffset = resumeOffset
-
-	if !lanOnly && !noLAN && directConn == nil {
-		for _, addr := range hello.LANAddrs {
-			if c, err := net.DialTimeout("tcp", addr, 450*time.Millisecond); err == nil {
-				directConn = c
-				defer directConn.Close()
-				break
-			}
-		}
-	}
-	accept.UseDirectLAN = directConn != nil
-
-	transportBadge := "🔒 Blind Relay · " + cryptoLabel
-	if directConn != nil {
-		if lanOnly {
-			transportBadge = "⚡ Offline LAN TCP · " + cryptoLabel
+		if extractedCount > 0 {
+			fmt.Printf("  %s Extracted %d files -> %s (%s) · SHA-256 verified · %s\n", cGreen("✓"), extractedCount, cBold(finalDest), humanSize(received), cDim(transportBadge))
 		} else {
-			transportBadge = "⚡ Direct LAN TCP · " + cryptoLabel
+			fmt.Printf("  %s Saved %s (%s) · SHA-256 verified · %s\n", cGreen("✓"), cBold(finalDest), humanSize(received), cDim(transportBadge))
 		}
+		return nil
 	}
-
-	accBytes, _ := json.Marshal(accept)
-	if lanOnly {
-		if err := writeTCPFrame(directConn, accBytes); err != nil {
-			return err
-		}
-	} else {
-		if err := ws.WriteMessage(websocket.TextMessage, accBytes); err != nil {
-			return err
-		}
-	}
-
-	var f *os.File
-	var err error
-	if resumeOffset > 0 {
-		f, err = os.OpenFile(partPath, os.O_WRONLY|os.O_APPEND, 0o644)
-	} else {
-		f, err = os.Create(partPath)
-	}
-	if err != nil {
-		return err
-	}
-
-	totalBar := hello.FileSize
-	if totalBar < 0 {
-		totalBar = 0
-	}
-	board := NewTransferBoard("P2P Receive ← "+hello.FileName, transportBadge, 1, totalBar)
-	stream := board.AddStream(hello.FileName, totalBar)
-	if resumeOffset > 0 {
-		board.MarkResumed(stream, resumeOffset)
-	}
-
-	var br *bufio.Reader
-	if directConn != nil {
-		br = bufio.NewReaderSize(directConn, 512*1024)
-	}
-
-	var received int64 = resumeOffset
-	var recvErr error
-	var eofSHA []byte
-	for {
-		var frame []byte
-		if directConn != nil {
-			frame, recvErr = readTCPFrame(br)
-		} else {
-			var mt int
-			mt, frame, recvErr = ws.ReadMessage()
-			if recvErr == nil && mt != websocket.BinaryMessage {
-				continue
-			}
-		}
-		if recvErr != nil {
-			break
-		}
-		kind, _, off, payload, oerr := openEncryptedChunkFrame(aead, frame)
-		if oerr != nil {
-			recvErr = fmt.Errorf("decryption/integrity failure: %w", oerr)
-			break
-		}
-		if kind == 0x02 {
-			eofSHA = payload
-			break
-		}
-		if off != received {
-			recvErr = fmt.Errorf("chunk offset mismatch (got %d, want %d)", off, received)
-			break
-		}
-		if _, werr := f.Write(payload); werr != nil {
-			recvErr = werr
-			break
-		}
-		received += int64(len(payload))
-		board.AddProgress(stream, int64(len(payload)))
-	}
-	_ = f.Close()
-
-	if recvErr != nil {
-		board.FinishStream(stream, recvErr)
-		board.Close()
-		return recvErr
-	}
-
-	gotSHA, err := fileSHA256(partPath)
-	if err != nil {
-		board.FinishStream(stream, err)
-		board.Close()
-		return err
-	}
-	wantSHA := hello.FileSHA256
-	if wantSHA == "" && len(eofSHA) == 32 {
-		wantSHA = hex.EncodeToString(eofSHA)
-	}
-	if wantSHA != "" && gotSHA != wantSHA {
-		board.FinishStream(stream, fmt.Errorf("SHA-256 mismatch"))
-		board.Close()
-		return fmt.Errorf("SHA-256 verification failed (expected %s, got %s)", wantSHA[:12], gotSHA[:12])
-	}
-
-	finalDest := dest
-	extractedCount := 0
-	if hello.IsArchive && !keepRawArchive {
-		extractDir := filepath.Dir(dest)
-		if outPath != "" {
-			if st, err := os.Stat(outPath); err == nil && st.IsDir() {
-				extractDir = outPath
-			}
-		}
-		cnt, xerr := extractTarGzSafe(partPath, extractDir)
-		_ = os.Remove(partPath)
-		if xerr != nil {
-			board.FinishStream(stream, xerr)
-			board.Close()
-			return xerr
-		}
-		extractedCount = cnt
-		finalDest = filepath.Join(extractDir, strings.TrimSuffix(filepath.Base(hello.FileName), ".tar.gz"))
-	} else {
-		if err := os.Rename(partPath, dest); err != nil {
-			board.FinishStream(stream, err)
-			board.Close()
-			return err
-		}
-	}
-
-	if lanOnly && directConn != nil {
-		_ = writeTCPFrame(directConn, []byte(`{"type":"done"}`))
-	} else if ws != nil {
-		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"done"}`))
-	}
-	board.FinishStream(stream, nil)
-	board.Close()
-
-	if globalJSON {
-		return printJSON(map[string]any{"ok": true, "file": finalDest, "bytes": received, "sha256": gotSHA, "extracted_files": extractedCount, "transport": transportBadge})
-	}
-	if extractedCount > 0 {
-		fmt.Printf("  %s Extracted %d files -> %s (%s) · SHA-256 verified · %s\n", cGreen("✓"), extractedCount, cBold(finalDest), humanSize(received), cDim(transportBadge))
-	} else {
-		fmt.Printf("  %s Saved %s (%s) · SHA-256 verified · %s\n", cGreen("✓"), cBold(finalDest), humanSize(received), cDim(transportBadge))
-	}
-	return nil
 }
 
 // renderCompactQR renders an ISO QR code using 2-row-per-cell Unicode half-blocks (instant phone scan!).
@@ -1344,7 +1846,6 @@ func renderCompactQR(content string) string {
 		return ""
 	}
 	var sb strings.Builder
-	// Inverted high-contrast black-on-white block for dark terminals
 	const (
 		fgBlackBgWhite = "\033[30;107m"
 		reset          = "\033[0m"
