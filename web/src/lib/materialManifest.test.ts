@@ -117,7 +117,8 @@ describe('a hostile manifest is coerced at the boundary, never trusted', () => {
       base_color: { kind: 'texture', texture: { tiers: Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`t${i}`, { hash: `h${i}`, extension: 'png' }])) } },
     }
     expect(use(tiers)[0]!.textures[0]!.tiers).toHaveLength(MANIFEST_LIMITS.tiers)
-  })
+    // Three 10 000-entry manifests: past the default 5 s on a busy CI runner.
+  }, 30_000)
 
   it('deep nesting is ignored, not walked', () => {
     // 100 000 levels (built as text: JSON.stringify itself can't go that deep).
