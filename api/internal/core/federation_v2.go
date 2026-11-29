@@ -18,11 +18,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
 )
 
 func (s *Service) ensureFederationV2Schema(ctx context.Context) error {
-	if fedV2SchemaDone.Load() {
+	if fedV2SchemaDone.Load(s.DB) {
 		return nil
 	}
 	if err := s.ensureFederationSchema(ctx); err != nil {
@@ -33,7 +32,7 @@ func (s *Service) ensureFederationV2Schema(ctx context.Context) error {
 	}
 	var cnt int
 	if s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('mutual_backup_files','mutual_backup_schedules','extension_auto_index_cfg')`).Scan(&cnt) == nil && cnt >= 3 {
-		fedV2SchemaDone.Store(true)
+		fedV2SchemaDone.Store(s.DB)
 		return nil
 	}
 	stmts := []string{
@@ -67,7 +66,7 @@ func (s *Service) ensureFederationV2Schema(ctx context.Context) error {
 			return err
 		}
 	}
-	fedV2SchemaDone.Store(true)
+	fedV2SchemaDone.Store(s.DB)
 	return nil
 }
 
@@ -567,20 +566,20 @@ type AutoIndexConfig struct {
 }
 
 type ExtensionQueueOut struct {
-	AutoIndexEnabled  bool             `json:"auto_index_enabled"`
-	IntervalSecs      int              `json:"interval_secs"`
-	RunningNow        bool             `json:"running_now"`
-	TotalHostFiles    int              `json:"total_host_files"`
-	IndexedGemma      int              `json:"indexed_gemma"`
-	IndexedSigLIP     int              `json:"indexed_siglip"`
-	IndexedMetadata   int              `json:"indexed_metadata"`
-	PendingEnrichment int              `json:"pending_enrichment"`
-	LastAutoRunAt     int64            `json:"last_auto_run_at"`
-	ActiveRuns        []EnrichmentRun  `json:"active_runs"`
+	AutoIndexEnabled  bool            `json:"auto_index_enabled"`
+	IntervalSecs      int             `json:"interval_secs"`
+	RunningNow        bool            `json:"running_now"`
+	TotalHostFiles    int             `json:"total_host_files"`
+	IndexedGemma      int             `json:"indexed_gemma"`
+	IndexedSigLIP     int             `json:"indexed_siglip"`
+	IndexedMetadata   int             `json:"indexed_metadata"`
+	PendingEnrichment int             `json:"pending_enrichment"`
+	LastAutoRunAt     int64           `json:"last_auto_run_at"`
+	ActiveRuns        []EnrichmentRun `json:"active_runs"`
 }
 
 var (
-	fedV2SchemaDone   atomic.Bool
+	fedV2SchemaDone   schemaFlag
 	autoIndexerBusy   atomic.Bool
 	autoIndexerLastAt atomic.Int64
 )

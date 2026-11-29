@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/pock-sh/pock-drive/api/internal/auth"
 	"github.com/pock-sh/pock-drive/api/internal/core"
-	"github.com/go-chi/chi/v5"
 )
 
 // corsMiddleware enables cross-origin Bearer API calls so one Pock Drive client
@@ -481,6 +481,7 @@ func (h *Server) receivePeerBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) createP2PSession(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	var body struct {
 		FileName   string                  `json:"file_name"`
 		FileSize   int64                   `json:"file_size"`
@@ -500,7 +501,7 @@ func (h *Server) createP2PSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) getP2PSession(w http.ResponseWriter, r *http.Request) {
-	sess, err := h.S.GetP2PSession(r.Context(), chi.URLParam(r, "id"))
+	sess, err := h.S.GetP2PSession(r.Context(), ActorFrom(r.Context()), chi.URLParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -508,20 +509,29 @@ func (h *Server) getP2PSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sess)
 }
 
+// p2pSignalBody is the body of both signal routes.
+type p2pSignalBody struct {
+	AnswerSDP     string                  `json:"answer_sdp"`
+	KemCiphertext string                  `json:"kem_ciphertext"`
+	IceCandidate  string                  `json:"ice_candidate"`
+	Status        string                  `json:"status"`
+	ReceiverCert  *core.DeviceCertificate `json:"receiver_cert"`
+	ClaimToken    string                  `json:"claim_token"`
+}
+
+func (b p2pSignalBody) in() core.P2PSignalIn {
+	return core.P2PSignalIn{AnswerSDP: b.AnswerSDP, KemCiphertext: b.KemCiphertext, IceCandidate: b.IceCandidate,
+		Status: b.Status, ReceiverCert: b.ReceiverCert, ClaimToken: b.ClaimToken}
+}
+
 func (h *Server) signalP2PSession(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		AnswerSDP     string                  `json:"answer_sdp"`
-		KemCiphertext string                  `json:"kem_ciphertext"`
-		IceCandidate  string                  `json:"ice_candidate"`
-		Status        string                  `json:"status"`
-		ReceiverCert  *core.DeviceCertificate `json:"receiver_cert"`
-	}
+	var body p2pSignalBody
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		h.fail(w, r, &core.Error{Code: core.ErrInvalid, Msg: "invalid json"})
 		return
 	}
-	sess, err := h.S.SignalP2PSession(r.Context(), ActorFrom(r.Context()), chi.URLParam(r, "id"),
-		body.AnswerSDP, body.KemCiphertext, body.IceCandidate, body.Status, body.ReceiverCert)
+	sess, err := h.S.SignalP2PSession(r.Context(), ActorFrom(r.Context()), chi.URLParam(r, "id"), true, body.in())
 	if err != nil {
 		h.fail(w, r, err)
 		return

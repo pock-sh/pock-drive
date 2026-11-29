@@ -123,7 +123,7 @@ func (h *Server) updateMutualBackupSchedule(w http.ResponseWriter, r *http.Reque
 
 func (h *Server) joinP2PSession(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(chi.URLParam(r, "code"))
-	out, err := h.S.GetP2PSession(r.Context(), code)
+	out, err := h.S.JoinP2PSession(r.Context(), code)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -133,18 +133,15 @@ func (h *Server) joinP2PSession(w http.ResponseWriter, r *http.Request) {
 
 func (h *Server) signalP2PByCode(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(chi.URLParam(r, "code"))
-	var in struct {
-		AnswerSDP     string                  `json:"answer_sdp"`
-		KemCiphertext string                  `json:"kem_ciphertext"`
-		IceCandidate  string                  `json:"ice_candidate"`
-		Status        string                  `json:"status"`
-		ReceiverCert  *core.DeviceCertificate `json:"receiver_cert"`
-	}
+	var in p2pSignalBody
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		h.fail(w, r, &core.Error{Code: core.ErrInvalid, Msg: "invalid JSON"})
 		return
 	}
-	out, err := h.S.SignalP2PSession(r.Context(), core.Actor{}, code, in.AnswerSDP, in.KemCiphertext, in.IceCandidate, in.Status, in.ReceiverCert)
+	// Anonymous: the code (and, once claimed, the claim token) is the
+	// credential.
+	out, err := h.S.SignalP2PSession(r.Context(), core.Actor{}, code, false, in.in())
 	if err != nil {
 		h.fail(w, r, err)
 		return

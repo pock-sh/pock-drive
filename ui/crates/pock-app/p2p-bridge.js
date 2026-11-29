@@ -337,10 +337,12 @@
       }
     }
 
-    // Poll signaling for receiver answer + X-Wing KEM ciphertext
+    // Poll signaling for receiver answer + X-Wing KEM ciphertext (the
+    // session route answers only the sender, and isn't the rate-limited
+    // public join route)
     let answered = null;
     for (let i = 0; i < 300; i++) {
-      const cur = await apiReq(apiBase, '/api/v1/p2p/join/' + encodeURIComponent(sess.code), 'GET', bearerToken);
+      const cur = await apiReq(apiBase, '/api/v1/p2p/sessions/' + encodeURIComponent(sess.id), 'GET', bearerToken);
       if (cur.answer_sdp && cur.kem_ciphertext) {
         answered = cur;
         break;

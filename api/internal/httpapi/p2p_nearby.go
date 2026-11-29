@@ -4,10 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -44,16 +44,34 @@ type nearbyBrowserOffer struct {
 	FileName     string    `json:"file_name"`
 	FileSize     int64     `json:"file_size"`
 	CreatedAt    time.Time `json:"created_at"`
+	// The people on either end: only they see or dismiss the offer.
+	FromUserID string `json:"-"`
+	ToUserID   string `json:"-"`
 }
 
+// relayBlobEntry is one uploaded relay blob. It belongs to its uploader;
+// besides them, only the people the uploader has offered it to (a relay
+// offer whose session_id is the blob's id) may download it.
 type relayBlobEntry struct {
-	ID        string
-	Path      string
-	UserID    string
-	ClientIP  string
-	Size      int64
-	CreatedAt time.Time
+	ID         string
+	Path       string
+	UserID     string
+	Size       int64 // bytes held, or reserved while the upload runs
+	Pending    bool  // still uploading: not downloadable, not pruned
+	Recipients map[string]bool
+	CreatedAt  time.Time
 }
+
+// Limits of the nearby directory and the relay, all per API process.
+const (
+	nearbyMaxDevicesPerUser = 16
+	nearbyMaxOffersPerUser  = 32
+	relayMaxBlobBytes       = 512 << 20
+	relayMaxUserBytes       = 1 << 30
+	relayMaxUserBlobs       = 8
+	relayMaxTotalBytes      = 8 << 30
+	relayTTL                = 10 * time.Minute
+)
 
 type nearbyHub struct {
 	mu     sync.Mutex
@@ -98,11 +116,32 @@ func (n *nearbyHub) pruneLocked(now time.Time) {
 		}
 	}
 	for id, r := range n.relays {
-		if now.Sub(r.CreatedAt) > 10*time.Minute {
+		if !r.Pending && now.Sub(r.CreatedAt) > relayTTL {
 			_ = os.Remove(r.Path)
 			delete(n.relays, id)
 		}
 	}
+}
+
+// relayUsageLocked is what one person's relay blobs hold (or have
+// reserved), and what all blobs hold.
+func (n *nearbyHub) relayUsageLocked(uid string) (userBytes int64, userBlobs int, totalBytes int64) {
+	for _, r := range n.relays {
+		totalBytes += r.Size
+		if r.UserID == uid {
+			userBytes += r.Size
+			userBlobs++
+		}
+	}
+	return
+}
+
+func nearbyTrim(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 func (h *Server) p2pNearbyHeartbeat(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +202,26 @@ func (h *Server) p2pNearbyHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 	globalNearbyHub.mu.Lock()
 	globalNearbyHub.pruneLocked(now)
+	// A device id belongs to the person who registered it, for as long as it
+	// is listed: another person can't take it over (and with it the offers
+	// addressed to it).
+	if cur, ok := globalNearbyHub.peers[devID]; ok && cur.UserID != uid {
+		globalNearbyHub.mu.Unlock()
+		h.fail(w, r, &core.Error{Code: core.ErrConflict, Msg: "this device id is registered by someone else"})
+		return
+	} else if !ok {
+		mine := 0
+		for _, p := range globalNearbyHub.peers {
+			if p.UserID == uid {
+				mine++
+			}
+		}
+		if mine >= nearbyMaxDevicesPerUser {
+			globalNearbyHub.mu.Unlock()
+			h.fail(w, r, &core.Error{Code: core.ErrRateLimited, Msg: "too many nearby devices for this account"})
+			return
+		}
+	}
 	globalNearbyHub.peers[devID] = &nearbyBrowserPeer{
 		DeviceID:  devID,
 		Kind:      kind,
@@ -206,7 +265,7 @@ func (h *Server) p2pNearbyHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 	offersOut := make([]nearbyBrowserOffer, 0)
 	for _, o := range globalNearbyHub.offers {
-		if o.ToDeviceID == devID {
+		if o.ToDeviceID == devID && o.ToUserID == uid {
 			offersOut = append(offersOut, *o)
 		}
 	}
@@ -273,29 +332,57 @@ func (h *Server) p2pNearbyOffer(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, core.ErrForbidden)
 		return
 	}
+	fromDev := strings.TrimSpace(in.FromDeviceID)
+	if from, ok := globalNearbyHub.peers[fromDev]; ok && from.UserID != uid {
+		h.fail(w, r, &core.Error{Code: core.ErrForbidden, Msg: "from_device_id is someone else's device"})
+		return
+	}
+	pending := 0
+	for _, o := range globalNearbyHub.offers {
+		if o.FromUserID == uid {
+			pending++
+		}
+	}
+	if pending >= nearbyMaxOffersPerUser {
+		h.fail(w, r, &core.Error{Code: core.ErrRateLimited, Msg: "too many pending nearby offers"})
+		return
+	}
+	sessionID := strings.TrimSpace(in.SessionID)
+	if len(fromDev) > 96 || len(code) > 128 || len(sessionID) > 128 || len(in.KemCtB64) > 8192 {
+		h.fail(w, r, &core.Error{Code: core.ErrInvalid, Msg: "offer field too long"})
+		return
+	}
 	oid := randOfferID()
-	fromName := strings.TrimSpace(in.FromName)
+	fromName := nearbyTrim(in.FromName, 80)
 	if fromName == "" {
 		fromName = "Nearby Device"
 	}
-	fname := strings.TrimSpace(in.FileName)
+	fname := nearbyTrim(in.FileName, 255)
 	if fname == "" {
 		fname = "file"
 	}
 	offer := &nearbyBrowserOffer{
 		OfferID:      oid,
 		Mode:         mode,
-		FromDeviceID: strings.TrimSpace(in.FromDeviceID),
+		FromDeviceID: fromDev,
 		FromName:     fromName,
 		ToDeviceID:   toID,
 		Code:         code,
-		SessionID:    strings.TrimSpace(in.SessionID),
+		SessionID:    sessionID,
 		KemCtB64:     strings.TrimSpace(in.KemCtB64),
 		FileName:     fname,
 		FileSize:     in.FileSize,
 		CreatedAt:    time.Now(),
+		FromUserID:   uid,
+		ToUserID:     target.UserID,
 	}
 	globalNearbyHub.offers[oid] = offer
+	// A relay offer hands the sender's relay blob to the recipient.
+	if mode == "relay" && sessionID != "" {
+		if rb, ok := globalNearbyHub.relays[sessionID]; ok && rb.UserID == uid {
+			rb.Recipients[target.UserID] = true
+		}
+	}
 	writeJSON(w, http.StatusOK, offer)
 }
 
@@ -314,8 +401,11 @@ func (h *Server) p2pNearbyDismiss(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, core.ErrInvalid)
 		return
 	}
+	uid := a.User.ID.String()
 	globalNearbyHub.mu.Lock()
-	if o, ok := globalNearbyHub.offers[in.OfferID]; ok {
+	// Only the sender or the recipient may dismiss an offer; with device_id,
+	// only an offer addressed to that device.
+	if o, ok := globalNearbyHub.offers[in.OfferID]; ok && (o.FromUserID == uid || o.ToUserID == uid) {
 		if in.DeviceID == "" || o.ToDeviceID == in.DeviceID {
 			delete(globalNearbyHub.offers, in.OfferID)
 		}
@@ -324,7 +414,10 @@ func (h *Server) p2pNearbyDismiss(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// p2pRelayUpload stores an opaque X-Wing PQ encrypted stream temporarily for Desktop <-> Browser transfers.
+// p2pRelayUpload stores an opaque X-Wing PQ encrypted stream temporarily for
+// Desktop <-> Browser transfers. A relay id belongs to whoever uploaded to it
+// first; each blob is capped, and so is what one person (and the process)
+// holds at once.
 func (h *Server) p2pRelayUpload(w http.ResponseWriter, r *http.Request) {
 	a := ActorFrom(r.Context())
 	if a.User == nil {
@@ -336,44 +429,96 @@ func (h *Server) p2pRelayUpload(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, core.ErrInvalid)
 		return
 	}
-	// Cap relay blob to 1 GB
-	const maxRelayBytes = 1024 * 1024 * 1024
-	r.Body = http.MaxBytesReader(w, r.Body, maxRelayBytes)
+	uid := a.User.ID.String()
+	tooBig := &core.Error{Code: core.ErrQuota, Msg: "relay upload is over the size or quota limit"}
 
-	tmpPath := filepath.Join(os.TempDir(), "pock-pq-relay-"+id+".enc")
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	hub := globalNearbyHub
+	hub.mu.Lock()
+	hub.pruneLocked(time.Now())
+	var replaced *relayBlobEntry
+	if cur, ok := hub.relays[id]; ok {
+		if cur.UserID != uid || cur.Pending {
+			hub.mu.Unlock()
+			h.fail(w, r, &core.Error{Code: core.ErrConflict, Msg: "this relay id is in use"})
+			return
+		}
+		replaced = cur // the uploader sending it again
+	}
+	userBytes, userBlobs, totalBytes := hub.relayUsageLocked(uid)
+	if replaced != nil {
+		userBytes -= replaced.Size
+		userBlobs--
+		totalBytes -= replaced.Size
+	}
+	limit := int64(relayMaxBlobBytes)
+	limit = min(limit, relayMaxUserBytes-userBytes, relayMaxTotalBytes-totalBytes)
+	if userBlobs >= relayMaxUserBlobs || limit <= 0 || (r.ContentLength > 0 && r.ContentLength > limit) {
+		hub.mu.Unlock()
+		h.fail(w, r, tooBig)
+		return
+	}
+	// Reserve the room the upload may use until it is done.
+	entry := &relayBlobEntry{ID: id, UserID: uid, Size: limit, Pending: true, Recipients: map[string]bool{}, CreatedAt: time.Now()}
+	if replaced != nil {
+		entry.Recipients = replaced.Recipients
+		_ = os.Remove(replaced.Path)
+	}
+	hub.relays[id] = entry
+	hub.mu.Unlock()
+
+	release := func() {
+		hub.mu.Lock()
+		if hub.relays[id] == entry {
+			delete(hub.relays, id)
+		}
+		hub.mu.Unlock()
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	f, err := os.CreateTemp("", "pock-pq-relay-*.enc")
 	if err != nil {
+		release()
 		h.fail(w, r, err)
 		return
 	}
+	tmpPath := f.Name()
 	n, cpErr := io.Copy(f, r.Body)
 	clErr := f.Close()
 	if cpErr != nil || clErr != nil {
 		_ = os.Remove(tmpPath)
-		if cpErr != nil {
+		release()
+		var mbe *http.MaxBytesError
+		switch {
+		case errors.As(cpErr, &mbe):
+			h.fail(w, r, tooBig)
+		case cpErr != nil:
 			h.fail(w, r, cpErr)
-		} else {
+		default:
 			h.fail(w, r, clErr)
 		}
 		return
 	}
 
-	globalNearbyHub.mu.Lock()
-	globalNearbyHub.pruneLocked(time.Now())
-	globalNearbyHub.relays[id] = &relayBlobEntry{
-		ID:        id,
-		Path:      tmpPath,
-		UserID:    a.User.ID.String(),
-		ClientIP:  clientIP(r),
-		Size:      n,
-		CreatedAt: time.Now(),
+	hub.mu.Lock()
+	if hub.relays[id] != entry {
+		hub.mu.Unlock()
+		_ = os.Remove(tmpPath)
+		h.fail(w, r, &core.Error{Code: core.ErrConflict, Msg: "this relay id is in use"})
+		return
 	}
-	globalNearbyHub.mu.Unlock()
+	entry.Path, entry.Size, entry.Pending, entry.CreatedAt = tmpPath, n, false, time.Now()
+	// An offer already made for this id (offer before upload) counts too.
+	for _, o := range hub.offers {
+		if o.Mode == "relay" && o.SessionID == id && o.FromUserID == uid {
+			entry.Recipients[o.ToUserID] = true
+		}
+	}
+	hub.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "bytes": n})
 }
 
-// p2pRelayDownload streams the opaque X-Wing PQ encrypted payload to the authorized peer and deletes it cleanly.
+// p2pRelayDownload streams the opaque X-Wing PQ encrypted payload to its
+// uploader or a recipient of the uploader's relay offer, and deletes it.
 func (h *Server) p2pRelayDownload(w http.ResponseWriter, r *http.Request) {
 	a := ActorFrom(r.Context())
 	if a.User == nil {
@@ -385,13 +530,16 @@ func (h *Server) p2pRelayDownload(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, core.ErrInvalid)
 		return
 	}
-	ip := clientIP(r)
 	uid := a.User.ID.String()
 
 	globalNearbyHub.mu.Lock()
+	globalNearbyHub.pruneLocked(time.Now())
 	entry, ok := globalNearbyHub.relays[id]
+	if ok && entry.Pending {
+		ok = false
+	}
 	if ok {
-		if entry.UserID != uid && (ip == "" || entry.ClientIP != ip) {
+		if entry.UserID != uid && !entry.Recipients[uid] {
 			globalNearbyHub.mu.Unlock()
 			h.fail(w, r, core.ErrForbidden)
 			return
