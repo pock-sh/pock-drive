@@ -53,8 +53,10 @@ func detectImageProtocol() ImageProtocol {
 
 	_ = inTmux
 	if os.Getenv("KITTY_WINDOW_ID") != "" ||
+		os.Getenv("REX_BLOCK") != "" ||
 		strings.Contains(termEnv, "kitty") ||
 		strings.Contains(termEnv, "ghostty") ||
+		strings.Contains(prog, "rex") ||
 		prog == "ghostty" ||
 		prog == "wezterm" ||
 		prog == "kitty" ||
@@ -507,30 +509,81 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 		}
 	}
 	if target == "" {
-		return fmt.Errorf("usage: pockd preview [--cols N] [--rows N] [--kitty|--blocks] <path|id>")
+		return fmt.Errorf("usage: pockd preview [--cols N] [--rows N] [--kitty|--blocks] <local-file|path|id>")
 	}
-	n, err := c.ResolveNode(ctx, target)
-	if err != nil {
-		return err
+	var img image.Image
+	var displayName string
+	var displayIcon string
+	var nodeID string
+	var localAbsPath string
+
+	if st, statErr := os.Stat(target); statErr == nil && !st.IsDir() {
+		f, err := os.Open(target)
+		if err != nil {
+			return err
+		}
+		decoded, _, decErr := image.Decode(f)
+		_ = f.Close()
+		if decErr != nil {
+			return fmt.Errorf("cannot decode local image %s: %w", target, decErr)
+		}
+		img = decoded
+		displayName = filepath.Base(target)
+		displayIcon = cCyan("🖼")
+		if abs, aerr := filepath.Abs(target); aerr == nil {
+			localAbsPath = abs
+		}
+	} else {
+		if c == nil {
+			return fmt.Errorf("local file %q not found (log in with `pockd login` to preview remote Drive files)", target)
+		}
+		n, err := c.ResolveNode(ctx, target)
+		if err != nil {
+			return err
+		}
+		fetched, err := fetchNodePreviewImage(ctx, c, *n)
+		if err != nil {
+			return err
+		}
+		img = fetched
+		displayName = n.Name
+		displayIcon = nodeIcon(*n)
+		nodeID = n.ID
 	}
-	img, err := fetchNodePreviewImage(ctx, c, *n)
-	if err != nil {
-		return err
-	}
+
 	cols, rows := fitCellBox(img, maxCols, maxRows)
 	b := img.Bounds()
+	var rexURI string
+	if localAbsPath != "" {
+		if host, herr := os.Hostname(); herr == nil && host != "" {
+			shortHost := strings.Split(host, ".")[0]
+			rexURI = "pockd://rex/" + shortHost + filepath.ToSlash(localAbsPath)
+		}
+	}
 	if globalJSON {
-		return printJSON(map[string]any{
-			"name":     n.Name,
-			"id":       n.ID,
+		out := map[string]any{
+			"name":     displayName,
 			"width":    b.Dx(),
 			"height":   b.Dy(),
 			"cols":     cols,
 			"rows":     rows,
 			"protocol": string(proto),
-		})
+		}
+		if nodeID != "" {
+			out["id"] = nodeID
+		}
+		if localAbsPath != "" {
+			out["path"] = localAbsPath
+		}
+		if rexURI != "" {
+			out["uri"] = rexURI
+		}
+		return printJSON(out)
 	}
-	fmt.Printf("  %s %s  %s  %s\n", nodeIcon(*n), cBold(n.Name), cDim(fmt.Sprintf("%dx%d", b.Dx(), b.Dy())), cCyan("["+string(proto)+"]"))
+	fmt.Printf("  %s %s  %s  %s\n", displayIcon, cBold(displayName), cDim(fmt.Sprintf("%dx%d", b.Dx(), b.Dy())), cCyan("["+string(proto)+"]"))
+	if rexURI != "" && (os.Getenv("REX_BLOCK") != "" || os.Getenv("SSH_CONNECTION") != "") {
+		fmt.Printf("  %s %s\n", cDim("↗"), osc8Link(rexURI, cDim(rexURI)))
+	}
 	switch proto {
 	case ProtoKitty:
 		pngBytes, err := encodePNGBytes(img, 960)

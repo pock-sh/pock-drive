@@ -226,10 +226,24 @@ pockd ui /Projects
   - Disable with `POCKD_KITTY_KEYBOARD=0` if needed.
 
 ```bash
-# Render any Drive image, video, or PDF thumbnail inline in your terminal
+# Render any local file (zero login!) or Drive image/video/PDF thumbnail inline
+pockd preview ./screenshot.png
 pockd preview /Studio/hero.jpg
 pockd preview /Videos/reel.mp4 --cols 64 --rows 28 --kitty
 pockd preview /Studio/hero.jpg --blocks
+```
+
+### Clickable `pockd://` URI Handler (macOS & Rex)
+
+Register `pockd://` on macOS so clicking any `pockd://drop/<code>`, `pockd://rex/<host>/<path>`, or `pockd://file/<profile>/<path>` link in Rex or another terminal pulls the file into `/tmp/pock-preview/` and opens it natively:
+
+```bash
+# One-time registration of ~/Applications/Pockd URI Handler.app
+pockd install-url-handler
+
+# Pull & open a file directly from a remote Rex host or P2P drop
+pockd open-uri "pockd://rex/harrison-work/tmp/screenshot.png"
+pockd open-uri "pockd://drop/742-amber-fox"
 ```
 
 ---

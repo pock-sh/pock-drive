@@ -88,7 +88,9 @@ func usage() {
   sync <src> <dst>         Rsync-style folder sync (--dry-run, --delete, --watch, -c N)
   send <file>              Zero-auth P2P send (X-Wing PQ-E2EE, LAN direct + blind relay)
   receive <code>           Zero-auth P2P receive (resumable, SHA-256 verified)
-  preview <path|id>        Render image/video thumbnail inline (Kitty Graphics + half-block)
+  preview <file|path|id>   Render local or remote image inline (Kitty Graphics + half-block)
+  open-uri <pockd://...>   Fetch & open a pockd://drop, pockd://rex, or Drive URI locally
+  install-url-handler      Register macOS pockd:// URL scheme handler (click links in Rex)
   ui [path]                Interactive split-pane TUI (Kitty Graphics + CSI-u keyboard)
   mkdir <path>             Create folder (supports nested paths)
   mv <src> <dst>           Rename or move a file/folder
@@ -206,6 +208,10 @@ func main() {
 		err = cmdSend(ctx, args)
 	case "receive", "recv":
 		err = cmdReceive(ctx, args)
+	case "open-uri":
+		err = cmdOpenURI(ctx, args)
+	case "install-url-handler":
+		err = cmdInstallURLHandler(ctx, args)
 	case "login":
 		err = cmdLogin(ctx, args)
 	case "logout":
@@ -220,6 +226,23 @@ func main() {
 		}
 		err = cmdUpdate(ctx, profPtr, args)
 	default:
+		// Allow zero-auth local file preview without login
+		if cmd == "preview" || cmd == "img" || cmd == "view" {
+			for i := 0; i < len(args); i++ {
+				a := args[i]
+				if a == "--cols" || a == "-w" || a == "--rows" || a == "-H" || a == "--protocol" {
+					i++
+					continue
+				}
+				if !strings.HasPrefix(a, "-") {
+					if st, serr := os.Stat(a); serr == nil && !st.IsDir() {
+						err = cmdPreview(ctx, nil, args)
+						goto done
+					}
+					break
+				}
+			}
+		}
 		// Allow zero-auth public /s/<token> share link download & upload without login
 		if cmd == "get" || cmd == "pull" || cmd == "download" {
 			hasPublic := false
@@ -312,6 +335,7 @@ func main() {
 		}
 	}
 
+done:
 	if err != nil {
 		if globalJSON {
 			_ = printJSON(map[string]any{"ok": false, "error": err.Error()})
@@ -327,7 +351,7 @@ func cmdCompletion(args []string) error {
 	if len(args) > 0 {
 		sh = strings.ToLower(args[0])
 	}
-	cmds := "login logout whoami servers ls tree stat cat edit get put sync send receive preview ui mkdir mv rm open search ask share shares tag grab mount vault status update completion version help"
+	cmds := "login logout whoami servers ls tree stat cat edit get put sync send receive preview open-uri install-url-handler ui mkdir mv rm open search ask share shares tag grab mount vault status update completion version help"
 	switch sh {
 	case "bash":
 		fmt.Printf(`_pockd_complete() {
@@ -361,7 +385,9 @@ _pockd() {
     'sync:Rsync-style folder sync (--dry-run, --delete, --watch)'
     'send:Zero-auth P2P send (X-Wing PQ-E2EE)'
     'receive:Zero-auth P2P receive (resumable)'
-    'preview:Render image/video thumbnail inline (Kitty Graphics + half-block)'
+    'preview:Render local or remote image inline (Kitty Graphics + half-block)'
+    'open-uri:Fetch and open a pockd:// URI locally'
+    'install-url-handler:Register macOS pockd:// URL scheme handler'
     'ui:Interactive split-pane TUI (Kitty Graphics + CSI-u keyboard)'
     'mkdir:Create folder'
     'mv:Rename or move item'

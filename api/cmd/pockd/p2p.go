@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -503,6 +504,8 @@ type p2pReceiveOpts struct {
 	// PromptDest optionally prompts the user before transfer starts.
 	// Return ("", false, nil) to cancel.
 	PromptDest func(hello p2pHelloMsg, defaultDest string, resumeOffset int64) (dest string, ok bool, err error)
+	// OnSaved is invoked once the verified file or extracted folder is in place.
+	OnSaved func(finalPath string)
 }
 
 var errTransferDeclined = errors.New("transfer declined by receiver")
@@ -634,6 +637,12 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 	roomID := deriveDropRoomID(opts.Code)
 	authKey := deriveDropAuthKey(opts.Code)
 	dropBrowserURL := strings.TrimRight(opts.Relay, "/") + "/drop/" + opts.Code
+	dropPockdURI := "pockd://drop/" + opts.Code
+	if opts.LANOnly {
+		dropPockdURI += "?lan=1"
+	} else if opts.Relay != defaultDropRelay {
+		dropPockdURI += "?relay=" + url.QueryEscape(opts.Relay)
+	}
 	sizeLabel := "streaming"
 	if fileSize >= 0 {
 		sizeLabel = humanSize(fileSize)
@@ -642,7 +651,7 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 	if globalJSON {
 		_ = printJSON(map[string]any{
 			"event": "waiting", "code": opts.Code, "file": fileName,
-			"size": fileSize, "browser_url": dropBrowserURL,
+			"size": fileSize, "browser_url": dropBrowserURL, "uri": dropPockdURI,
 			"lan_only": opts.LANOnly, "keep_open": opts.KeepOpen,
 		})
 	} else {
@@ -654,13 +663,15 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 		fmt.Printf("  %s Encryption: %s\n", cDim("│"), cCyan("X-Wing PQ-E2EE (CLI) · P-256 AES-256-GCM (Browser)"))
 		if opts.LANOnly {
 			fmt.Printf("  %s Offline LAN mode (zero internet): run on receiver:\n\n", cDim("│"))
-			fmt.Printf("      %s\n\n", cBold(cGreen("pockd receive --lan "+opts.Code)))
+			fmt.Printf("      %s\n", cBold(cGreen("pockd receive --lan "+opts.Code)))
+			fmt.Printf("  %s Quick open (Mac):       %s\n\n", cDim("│"), osc8Link(dropPockdURI, cCyan(dropPockdURI)))
 		} else {
 			relayHint := ""
 			if opts.Relay != defaultDropRelay {
 				relayHint = " --relay " + opts.Relay
 			}
 			fmt.Printf("  %s Terminal (zero login):  %s\n", cDim("│"), cBold(cGreen("pockd receive "+opts.Code+relayHint)))
+			fmt.Printf("  %s Quick open (Mac/Rex):   %s\n", cDim("│"), osc8Link(dropPockdURI, cCyan(dropPockdURI)))
 			if strings.Contains(opts.Relay, "drive.pock.sh") {
 				fmt.Printf("  %s Browser  (zero login):  %s\n", cDim("│"), osc8Link(dropBrowserURL, cCyan(dropBrowserURL)))
 				if opts.ShowQR && !globalQuiet && isTTY(os.Stdout) {
@@ -1821,6 +1832,9 @@ func runReceive(ctx context.Context, opts p2pReceiveOpts) error {
 		board.FinishStream(stream, nil)
 		board.Close()
 		board = nil
+		if opts.OnSaved != nil {
+			opts.OnSaved(finalDest)
+		}
 
 		if globalJSON {
 			return printJSON(map[string]any{"ok": true, "file": finalDest, "bytes": received, "sha256": gotSHA, "extracted_files": extractedCount, "transport": transportBadge})

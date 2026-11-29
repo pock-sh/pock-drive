@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"image"
 	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -107,5 +111,42 @@ func TestPockVaultV1AndQR(t *testing.T) {
 	qr := renderCompactQR("https://drive.pock.sh/drop/742-amber-fox")
 	if len(qr) < 100 || !strings.Contains(qr, "\u2588") {
 		t.Fatalf("unexpected QR output length=%d", len(qr))
+	}
+}
+
+func TestParsePockdURIAndLocalPreview(t *testing.T) {
+	u1, err := parsePockdURI("pockd://drop/742-amber-fox?lan=1&relay=https://custom.example")
+	if err != nil || u1.Kind != "drop" || u1.Code != "742-amber-fox" || !u1.LANOnly || u1.Relay != "https://custom.example" {
+		t.Fatalf("unexpected drop uri: %+v err=%v", u1, err)
+	}
+	u2, err := parsePockdURI("pockd://rex/harrison-work/tmp/claude-1000/headless.png")
+	if err != nil || u2.Kind != "rex" || u2.Host != "harrison-work" || u2.RemotePath != "/tmp/claude-1000/headless.png" {
+		t.Fatalf("unexpected rex uri: %+v err=%v", u2, err)
+	}
+	u3, err := parsePockdURI("pockd://file/mini/Photos/shot.png")
+	if err != nil || u3.Kind != "drive" || u3.Profile != "mini" || u3.RemotePath != "/Photos/shot.png" {
+		t.Fatalf("unexpected file uri: %+v err=%v", u3, err)
+	}
+	u4, err := parsePockdURI("pockd://f/node_12345")
+	if err != nil || u4.Kind != "drive" || u4.NodeID != "node_12345" {
+		t.Fatalf("unexpected node uri: %+v err=%v", u4, err)
+	}
+	if _, err := parsePockdURI("https://drive.pock.sh/drop/123"); err == nil {
+		t.Fatal("expected error for non-pockd scheme")
+	}
+
+	// Local zero-auth preview test
+	tmp := filepath.Join(t.TempDir(), "test.png")
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	f, err := os.Create(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if err := cmdPreview(context.Background(), nil, []string{"--kitty", "--cols", "10", "--rows", "5", tmp}); err != nil {
+		t.Fatalf("local cmdPreview failed: %v", err)
 	}
 }
