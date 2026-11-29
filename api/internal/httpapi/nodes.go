@@ -237,11 +237,11 @@ func (h *Server) content(w http.ResponseWriter, r *http.Request) {
 
 func (h *Server) thumbnail(w http.ResponseWriter, r *http.Request) {
 	h.withID("id", func(w http.ResponseWriter, r *http.Request, a core.Actor, id uuid.UUID) error {
-		// Only with a worker to make one: opening the content has effects
-		// of its own (it builds a generated file), which a thumbnail request
-		// must not have when the built-in thumbnail will answer anyway.
+		// Only with a worker to make one, and only from content that is
+		// already there: a generated file is never built for a thumbnail
+		// (ThumbnailSource refuses it; the built-in thumbnail answers).
 		if h.S.MeshOnline(r.Context()) {
-			if c, err := h.S.Download(r.Context(), a, id, ""); err == nil {
+			if c, err := h.S.ThumbnailSource(r.Context(), a, id); err == nil {
 				if h.serveExtensionThumbnail(w, r, id, c) {
 					return nil
 				}

@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -355,6 +356,8 @@ func (s *Service) EnsurePlugins(ctx context.Context) error {
 		_, _ = s.DB.Exec(ctx, `ALTER TABLE plugin_runs ADD COLUMN progress INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.DB.Exec(ctx, `ALTER TABLE plugin_runs ADD COLUMN stage TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.DB.Exec(ctx, `ALTER TABLE plugin_runs ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`)
+		// upload_used: the run's upload URL has written its file (single use).
+		_, _ = s.DB.Exec(ctx, `ALTER TABLE plugin_runs ADD COLUMN upload_used INTEGER NOT NULL DEFAULT 0`)
 		if err := s.seedBuiltinPlugins(ctx); err != nil {
 			ps.initErr = err
 			return
@@ -845,6 +848,27 @@ func (s *Service) UpsertPlugin(ctx context.Context, a Actor, p PluginDef) (*Plug
 	if p.Runtime == "worker" && len(p.RequiredCaps) == 0 {
 		p.RequiredCaps = []string{"psychoscript.v1"}
 	}
+	for i := range p.Routes {
+		rt := &p.Routes[i]
+		rt.Kind = strings.ToLower(strings.TrimSpace(rt.Kind))
+		if rt.Kind != "api" && rt.Kind != "web" {
+			return nil, errf(ErrInvalid, "a route's kind must be 'api' or 'web'")
+		}
+		// A route that runs an action changes the drive, so it is a POST
+		// (which the CSRF check covers); only the read-only built-ins
+		// answer GET.
+		want := http.MethodPost
+		if PluginRouteReads(rt.ActionID) {
+			want = http.MethodGet
+		}
+		rt.Method = strings.ToUpper(strings.TrimSpace(rt.Method))
+		if rt.Method == "" {
+			rt.Method = want
+		}
+		if rt.Method != want {
+			return nil, errf(ErrInvalid, fmt.Sprintf("route %q must use %s: %s", rt.Path, want, pluginRouteMethodWhy(rt.ActionID)))
+		}
+	}
 	p.Enabled = true
 	if err := s.upsertPluginRow(ctx, p); err != nil {
 		return nil, err
@@ -872,8 +896,67 @@ func (s *Service) DeletePlugin(ctx context.Context, a Actor, id string) error {
 	return err
 }
 
-// ListPluginBindings lists all plugin bindings with resolved scope metadata.
+// PluginRouteReads says whether a plugin route's action only reads (the
+// status document, the web form): such a route answers GET, every other
+// route runs an action and must be a POST.
+func PluginRouteReads(actionID string) bool {
+	return actionID == "_status" || actionID == "_web_form"
+}
+
+func pluginRouteMethodWhy(actionID string) string {
+	if PluginRouteReads(actionID) {
+		return "it only reads"
+	}
+	return "it runs an action, which changes the drive"
+}
+
+// pluginSeesAll: admins, and the drive itself (no user, as for events),
+// see every binding with its config as stored and every run.
+func pluginSeesAll(a Actor) bool {
+	return a.User == nil || a.User.IsAdmin()
+}
+
+// pluginSecretKey matches config keys whose values are kept from anyone but
+// admins (cookie files, tokens, passwords, keys).
+var pluginSecretKey = regexp.MustCompile(`(?i)secret|token|passw|key|cookie|auth|credential|private|session`)
+
+// PluginConfigHidden replaces a hidden config value for non-admins.
+const PluginConfigHidden = "[hidden]"
+
+func redactPluginConfig(cfg map[string]any) map[string]any {
+	out := make(map[string]any, len(cfg))
+	for k, v := range cfg {
+		if pluginSecretKey.MatchString(k) {
+			v = PluginConfigHidden
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// ListPluginBindings lists the plugin bindings with resolved scope
+// metadata. Admins see every binding with its config; anyone else sees only
+// the bindings whose scope folder they can open, with secret-looking config
+// values hidden.
 func (s *Service) ListPluginBindings(ctx context.Context, a Actor) ([]PluginBinding, error) {
+	all, err := s.listPluginBindings(ctx, a)
+	if err != nil || pluginSeesAll(a) {
+		return all, err
+	}
+	out := []PluginBinding{}
+	for _, b := range all {
+		if !b.ScopeValid {
+			continue
+		}
+		b.Config = redactPluginConfig(b.Config)
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// listPluginBindings is every binding, config as stored; ScopeValid says
+// whether a can open the scope folder.
+func (s *Service) listPluginBindings(ctx context.Context, a Actor) ([]PluginBinding, error) {
 	if err := s.EnsurePlugins(ctx); err != nil {
 		return nil, err
 	}
@@ -1148,8 +1231,18 @@ func buildScopedActions(p PluginDef, b PluginBinding) []ScopedPluginAction {
 	return out
 }
 
+// pluginRunnable says whether a may run b's actions: a person needs the
+// right to add files to its scope folder (see InvokePluginAction).
+func (s *Service) pluginRunnable(ctx context.Context, a Actor, b PluginBinding) bool {
+	if a.User == nil {
+		return true
+	}
+	t, err := s.ResolveScopePath(ctx, a, b.ScopePath)
+	return err == nil && s.requirePluginWrite(ctx, a, t) == nil
+}
+
 // AllPluginQuickActions returns all enabled Cmd+K quick actions across all bindings
-// whose target folder the actor can access.
+// whose target folder the actor may add files to.
 func (s *Service) AllPluginQuickActions(ctx context.Context, a Actor) ([]ScopedPluginAction, error) {
 	plugins, err := s.ListPlugins(ctx)
 	if err != nil {
@@ -1165,7 +1258,7 @@ func (s *Service) AllPluginQuickActions(ctx context.Context, a Actor) ([]ScopedP
 	}
 	out := []ScopedPluginAction{}
 	for _, b := range bindings {
-		if !b.Enabled || !b.ScopeValid {
+		if !b.Enabled || !b.ScopeValid || !s.pluginRunnable(ctx, a, b) {
 			continue
 		}
 		p, ok := pMap[b.PluginID]
@@ -1197,7 +1290,7 @@ func (s *Service) NodePluginActions(ctx context.Context, a Actor, nodeID uuid.UU
 	}
 	out := []ScopedPluginAction{}
 	for _, b := range bindings {
-		if !b.Enabled || !b.ScopeValid {
+		if !b.Enabled || !b.ScopeValid || !s.pluginRunnable(ctx, a, b) {
 			continue
 		}
 		p, ok := pMap[b.PluginID]
@@ -1227,7 +1320,7 @@ func (s *Service) ListPluginMCPTools(ctx context.Context, a Actor) ([]ResolvedMC
 	}
 	out := []ResolvedMCPPluginTool{}
 	for _, b := range bindings {
-		if !b.Enabled || !b.ScopeValid {
+		if !b.Enabled || !b.ScopeValid || !s.pluginRunnable(ctx, a, b) {
 			continue
 		}
 		p, ok := pMap[b.PluginID]
@@ -1267,28 +1360,59 @@ func (s *Service) PluginsOverview(ctx context.Context, a Actor) (*PluginsOvervie
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.ListPluginRuns(ctx, "", 30)
+	runs, err := s.PluginRunsFor(ctx, a, "", 30)
 	if err != nil {
 		return nil, err
+	}
+	events := s.plugins().listRecentEvents()
+	if !pluginSeesAll(a) {
+		visible := map[string]bool{}
+		for _, b := range bindings {
+			visible[b.ID] = true
+		}
+		kept := []PluginEventRecord{}
+		for _, ev := range events {
+			if visible[ev.BindingID] {
+				kept = append(kept, ev)
+			}
+		}
+		events = kept
+		// A webhook URL can carry its own credential.
+		for i := range plugins {
+			plugins[i].WebhookURL = ""
+		}
 	}
 	return &PluginsOverview{
 		Plugins:      plugins,
 		Bindings:     bindings,
 		QuickActions: quick,
 		Runs:         runs,
-		RecentEvents: s.plugins().listRecentEvents(),
+		RecentEvents: events,
 	}, nil
 }
 
-// GetPluginBindingAndDef resolves one binding and its plugin definition.
+// GetPluginBindingAndDef resolves one binding a can see (as
+// ListPluginBindings shows it) and its plugin definition.
 func (s *Service) GetPluginBindingAndDef(ctx context.Context, a Actor, bindingID string) (*PluginBinding, *PluginDef, error) {
-	bindings, err := s.ListPluginBindings(ctx, a)
+	return s.pluginBindingAndDef(ctx, a, bindingID, false)
+}
+
+// pluginBindingAndDef is GetPluginBindingAndDef; raw keeps the config as
+// stored (for running the binding, never for showing it).
+func (s *Service) pluginBindingAndDef(ctx context.Context, a Actor, bindingID string, raw bool) (*PluginBinding, *PluginDef, error) {
+	var bindings []PluginBinding
+	var err error
+	if raw {
+		bindings, err = s.listPluginBindings(ctx, a)
+	} else {
+		bindings, err = s.ListPluginBindings(ctx, a)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	var found *PluginBinding
 	for i := range bindings {
-		if bindings[i].ID == bindingID {
+		if bindings[i].ID == bindingID && (pluginSeesAll(a) || bindings[i].ScopeValid) {
 			b := bindings[i]
 			found = &b
 			break
@@ -1316,10 +1440,13 @@ func (s *Service) InvokePluginAction(ctx context.Context, a Actor, bindingID, ac
 	if a.User == nil {
 		return nil, ErrUnauthorized
 	}
+	if a.Scope != nil && a.Scope.ReadOnly {
+		return nil, errf(ErrForbidden, "this token is read-only")
+	}
 	if err := s.EnsurePlugins(ctx); err != nil {
 		return nil, err
 	}
-	binding, plugin, err := s.GetPluginBindingAndDef(ctx, a, bindingID)
+	binding, plugin, err := s.pluginBindingAndDef(ctx, a, bindingID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1329,6 +1456,12 @@ func (s *Service) InvokePluginAction(ctx context.Context, a Actor, bindingID, ac
 	target, err := s.ResolveScopePath(ctx, a, binding.ScopePath)
 	if err != nil {
 		return nil, errf(ErrInvalid, fmt.Sprintf("binding scope %q is unavailable: %v", binding.ScopePath, err))
+	}
+	// Every run may write into the scope folder (it is handed an upload
+	// URL that saves as the caller), so it needs the right to add files
+	// there, as an upload does.
+	if err := s.requirePluginWrite(ctx, a, target); err != nil {
+		return nil, err
 	}
 	if input == nil {
 		input = map[string]any{}
@@ -1451,6 +1584,11 @@ func (s *Service) executeWebhookPluginRun(runID string, b PluginBinding, p Plugi
 		s.markPluginRunFailed(ctx, runID, "webhook_url is not configured", nil)
 		return
 	}
+	uploadURL, err := s.pluginUploadURL(ctx, runID)
+	if err != nil {
+		s.markPluginRunFailed(ctx, runID, err.Error(), nil)
+		return
+	}
 	payload := map[string]any{
 		"run_id":         runID,
 		"binding_id":     b.ID,
@@ -1460,7 +1598,7 @@ func (s *Service) executeWebhookPluginRun(runID string, b PluginBinding, p Plugi
 		"target_node_id": target.NodeID.String(),
 		"config":         b.Config,
 		"input":          input,
-		"upload_url":     strings.TrimRight(s.PublicURL, "/") + "/api/worker/v1/plugin-uploads/" + runID + "?token=" + s.signPluginUploadToken(runID),
+		"upload_url":     uploadURL,
 	}
 	body, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.WebhookURL, bytes.NewReader(body))
@@ -1469,7 +1607,7 @@ func (s *Service) executeWebhookPluginRun(runID string, b PluginBinding, p Plugi
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Pock-Plugin-Signature", s.signPluginUploadToken(runID))
+	req.Header.Set("X-Pock-Plugin-Signature", s.pluginWebhookSignature(runID))
 	resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
 	if err != nil {
 		s.markPluginRunFailed(ctx, runID, err.Error(), nil)
@@ -1486,31 +1624,157 @@ func (s *Service) executeWebhookPluginRun(runID string, b PluginBinding, p Plugi
 	s.markPluginRunDone(ctx, runID, res, []string{"webhook responded HTTP " + fmt.Sprint(resp.StatusCode)}, time.Since(t0).Milliseconds())
 }
 
-func (s *Service) signPluginUploadToken(runID string) string {
+// pluginWebhookSignature is a webhook payload's X-Pock-Plugin-Signature:
+// HMAC-SHA256 of "plugin-webhook:<run id>" under the drive's secret. It is
+// not an upload credential.
+func (s *Service) pluginWebhookSignature(runID string) string {
 	mac := hmac.New(sha256.New, s.Secret)
-	mac.Write([]byte("plugin-upload:" + runID))
+	mac.Write([]byte("plugin-webhook:" + runID))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (s *Service) verifyPluginUploadToken(runID, tok string) bool {
-	if runID == "" || tok == "" {
-		return false
-	}
-	expected := s.signPluginUploadToken(runID)
-	return hmac.Equal([]byte(expected), []byte(tok))
+// PluginUploadMax is the largest file one plugin upload may write. Quotas
+// apply on top.
+var PluginUploadMax int64 = 16 << 30
+
+// pluginUploadTTL is how long a plugin upload URL lasts at most. It is dead
+// sooner once its run has finished or once it has written its file.
+const pluginUploadTTL = 6 * time.Hour
+
+func pluginUploadMAC(secret []byte, runID, actorID string, exp int64) string {
+	mac := hmac.New(sha256.New, secret)
+	fmt.Fprintf(mac, "plugin-upload:v2\n%s\n%s\n%d", runID, actorID, exp)
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// IngestPluginUpload receives a file produced by a plugin worker job and saves
-// it directly into the binding's resolved scoped folder (host mount OR managed Drive),
-// updates search/FTS, kicks off thumbnail generation, and emits file.created on the event bus.
-func (s *Service) IngestPluginUpload(ctx context.Context, runID, token, rawFilename, mimeType string, r io.Reader) (map[string]any, error) {
-	if !s.verifyPluginUploadToken(runID, token) {
+// pluginUploadURL is where a plugin run's worker job or webhook writes its
+// file: the token names the run, the person who started it and when it
+// expires, signed with the drive's secret.
+func (s *Service) pluginUploadURL(ctx context.Context, runID string) (string, error) {
+	var actorID string
+	if err := s.DB.QueryRow(ctx, `SELECT actor_id FROM plugin_runs WHERE id = $1`, runID).Scan(&actorID); err != nil {
+		return "", ErrNotFound
+	}
+	exp := time.Now().Add(pluginUploadTTL).Unix()
+	tok := strconv.FormatInt(exp, 10) + "." + pluginUploadMAC(s.Secret, runID, actorID, exp)
+	return strings.TrimRight(s.PublicURL, "/") + "/api/worker/v1/plugin-uploads/" + runID + "?token=" + tok, nil
+}
+
+func (s *Service) checkPluginUploadToken(run *PluginRun, tok string) error {
+	expS, sig, ok := strings.Cut(tok, ".")
+	exp, err := strconv.ParseInt(expS, 10, 64)
+	if !ok || err != nil || run.ActorID == "" ||
+		!hmac.Equal([]byte(sig), []byte(pluginUploadMAC(s.Secret, run.ID, run.ActorID, exp))) {
+		return ErrUnauthorized
+	}
+	if time.Now().Unix() >= exp {
+		return errf(ErrGone, "this plugin upload URL has expired")
+	}
+	return nil
+}
+
+func errPluginUploadTooLarge() error {
+	return errf(ErrRequestTooLarge, fmt.Sprintf("a plugin upload can be at most %s", humanBytes(PluginUploadMax)))
+}
+
+// pluginUploadReader fails once more than left bytes come through.
+type pluginUploadReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *pluginUploadReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		var one [1]byte
+		n, err := c.r.Read(one[:])
+		if n > 0 {
+			return 0, errPluginUploadTooLarge()
+		}
+		return 0, err
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
+// requirePluginWrite refuses running a plugin into a folder a may not add
+// files to, exactly as an upload there would be refused.
+func (s *Service) requirePluginWrite(ctx context.Context, a Actor, t *ScopeTarget) error {
+	if t.IsHostMount {
+		anchor, err := s.hostAnchorAccess(ctx, a, t.Mount)
+		if err != nil {
+			return err
+		}
+		if !anchor.Can.Upload || t.Mount.ReadOnly {
+			return Forbidden(a)
+		}
+		return nil
+	}
+	n, err := s.require(ctx, s.DB, a, t.NodeID, func(c Can) bool { return c.Upload })
+	if err != nil {
+		return err
+	}
+	if !n.OwnCan(a).Upload {
+		return Forbidden(a)
+	}
+	return nil
+}
+
+// IngestPluginUpload receives the file a plugin run's worker job or webhook
+// produced and saves it into the run's scope folder (host mount or managed
+// folder) as the person who started the run: their permission, the seal,
+// quotas and the size limit apply as to any upload of theirs, after allow
+// (central access control) still lets them in. The token is the run's
+// upload URL token; it works once, only while the run is unfinished, and
+// expires. size is the body's length, or -1 when unknown.
+func (s *Service) IngestPluginUpload(ctx context.Context, runID, token, rawFilename, mimeType string, size int64, r io.Reader, allow func(context.Context, *User) error) (map[string]any, error) {
+	run, err := s.GetPluginRun(ctx, runID)
+	if err != nil {
 		return nil, ErrUnauthorized
 	}
-	run, err := s.GetPluginRun(ctx, runID)
+	if err := s.checkPluginUploadToken(run, token); err != nil {
+		return nil, err
+	}
+	if run.Status != "queued" && run.Status != "running" {
+		return nil, errf(ErrGone, "the plugin run has finished; its upload URL no longer works")
+	}
+	if size > PluginUploadMax {
+		return nil, errPluginUploadTooLarge()
+	}
+	uid, err := uuid.Parse(run.ActorID)
+	if err != nil {
+		return nil, ErrUnauthorized
+	}
+	u, err := s.UserByID(ctx, uid)
+	if err != nil || u.DisabledAt != nil {
+		return nil, ErrUnauthorized
+	}
+	if allow != nil {
+		if err := allow(ctx, u); err != nil {
+			return nil, err
+		}
+	}
+	a := Actor{User: u, Channel: "plugin"}
+	tag, err := s.DB.Exec(ctx, `UPDATE plugin_runs SET upload_used = 1 WHERE id = $1 AND upload_used = 0 AND status IN ('queued', 'running')`, runID)
 	if err != nil {
 		return nil, err
 	}
+	if tag.RowsAffected() == 0 {
+		return nil, errf(ErrGone, "this plugin upload URL has already been used")
+	}
+	out, err := s.ingestPluginUpload(ctx, a, run, rawFilename, mimeType, size, &pluginUploadReader{r: r, left: PluginUploadMax})
+	if err != nil {
+		// Nothing was saved: the worker may try again while the URL lasts.
+		_, _ = s.DB.Exec(context.WithoutCancel(ctx), `UPDATE plugin_runs SET upload_used = 0 WHERE id = $1`, runID)
+	}
+	return out, err
+}
+
+func (s *Service) ingestPluginUpload(ctx context.Context, a Actor, run *PluginRun, rawFilename, mimeType string, size int64, r io.Reader) (map[string]any, error) {
+	runID := run.ID
 	filename := filepath.Base(strings.TrimSpace(rawFilename))
 	if filename == "" || filename == "." || filename == "/" {
 		filename = "download_" + runID[:8] + ".mp4"
@@ -1521,8 +1785,24 @@ func (s *Service) IngestPluginUpload(ctx context.Context, runID, token, rawFilen
 		}
 		return c
 	}, filename)
+	if mimeType == "" {
+		mimeType = detectHostMime(filename, false)
+	}
 
 	if m, rel, ok := s.resolveScopeHostDirect(run.ScopePath); ok {
+		anchor, err := s.hostAnchorAccess(ctx, a, m)
+		if err != nil {
+			return nil, err
+		}
+		if !anchor.Can.Upload || m.ReadOnly {
+			return nil, Forbidden(a)
+		}
+		if _, err := ValidateName(filename); err != nil {
+			return nil, err
+		}
+		if hostHiddenName(filename) {
+			return nil, errf(ErrName, "reserved filename")
+		}
 		dirAbs, err := m.absPath(rel)
 		if err != nil {
 			return nil, err
@@ -1583,9 +1863,6 @@ func (s *Service) IngestPluginUpload(ctx context.Context, runID, token, rawFilen
 		s.registerHostEntries(ctx, m.Name, []string{childRel})
 
 		if st, err := os.Stat(finalAbs); err == nil {
-			if mimeType == "" {
-				mimeType = detectHostMime(finalName, false)
-			}
 			_, _ = s.DB.Exec(ctx, `INSERT INTO host_mount_index (node_id, mount_name, rel_path, name, kind, mime, size, mtime_ns)
 				VALUES ($1,$2,$3,$4,'file',$5,$6,$7)
 				ON CONFLICT (node_id) DO UPDATE SET name=excluded.name, mime=excluded.mime, size=excluded.size, mtime_ns=excluded.mtime_ns`,
@@ -1594,11 +1871,11 @@ func (s *Service) IngestPluginUpload(ctx context.Context, runID, token, rawFilen
 				tctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				c := &Content{
-					Key: m.objectKey(childRel),
-					Name:      finalName,
-					Mime:      mimeType,
-					Size:      st.Size(),
-					Tag: hostETag(st),
+					Key:  m.objectKey(childRel),
+					Name: finalName,
+					Mime: mimeType,
+					Size: st.Size(),
+					Tag:  hostETag(st),
 				}
 				_, _, _ = s.EnsureThumbnail(tctx, nodeID, c, 0)
 			}()
@@ -1611,7 +1888,7 @@ func (s *Service) IngestPluginUpload(ctx context.Context, runID, token, rawFilen
 		if parentID == uuid.Nil {
 			parentID = hostEntryID(m.Name, rel)
 		}
-		s.emitNow(ctx, Actor{Channel: "plugin"}, EventIn{
+		s.emitNow(ctx, a, EventIn{
 			Type:   "file.created",
 			NodeID: &parentID,
 			Data: map[string]any{
@@ -1639,55 +1916,21 @@ func (s *Service) IngestPluginUpload(ctx context.Context, runID, token, rawFilen
 	if err != nil {
 		return nil, errf(ErrInvalid, "invalid target folder node_id")
 	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return nil, err
+	if size < 0 {
+		size = -1
 	}
-	if mimeType == "" {
-		mimeType = detectHostMime(filename, false)
-	}
-	objKey := fmt.Sprintf("plugin/%s/%s", runID, filename)
-	if err := s.Blob.PutReader(ctx, objKey, mimeType, bytes.NewReader(data), int64(len(data))); err != nil {
-		return nil, err
-	}
-	nodeID := newID()
-	verID := newID()
-	var actorUUID *uuid.UUID
-	if uid, err := uuid.Parse(run.ActorID); err == nil {
-		actorUUID = &uid
-	}
-	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO nodes (id, parent_id, kind, name, mime, size, created_by, updated_by)
-			VALUES ($1,$2,'file',$3,$4,$5,$6,$6)`, nodeID, targetID, filename, mimeType, int64(len(data)), actorUUID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO versions (id, node_id, version_num, status, object_key, size, mime, created_by)
-			VALUES ($1,$2,1,'complete',$3,$4,$5,$6)`, verID, nodeID, objKey, int64(len(data)), mimeType, actorUUID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE nodes SET current_version_id = $1 WHERE id = $2`, verID, nodeID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO node_paths (ancestor_id, descendant_id, depth)
-			SELECT ancestor_id, $1, depth + 1 FROM node_paths WHERE descendant_id = $2
-			UNION ALL SELECT $1, $1, 0`, nodeID, targetID); err != nil {
-			return err
-		}
-		return s.emit(ctx, tx, Actor{Channel: "plugin"}, EventIn{
-			Type:   "file.created",
-			NodeID: &nodeID,
-			Data:   map[string]any{"name": filename, "size": len(data), "plugin_id": run.PluginID, "binding_id": run.BindingID},
-		})
-	})
+	// The same save as a WebDAV PUT by this person: their permission to add
+	// files, the seal and quotas are checked, a name in use gets a free one.
+	n, _, err := s.SaveStream(ctx, a, UploadIn{ParentID: targetID, Name: filename, Size: size, Mime: mimeType, Conflict: "rename"}, r)
 	if err != nil {
 		return nil, err
 	}
 	_, _ = s.DB.Exec(ctx, `UPDATE plugin_runs SET created_node_id = $1, created_filename = $2 WHERE id = $3`,
-		nodeID.String(), filename, runID)
+		n.ID.String(), n.Name, runID)
 	return map[string]any{
-		"node_id":    nodeID.String(),
-		"filename":   filename,
-		"bytes":      len(data),
+		"node_id":    n.ID.String(),
+		"filename":   n.Name,
+		"bytes":      n.Size,
 		"scope_path": run.ScopePath,
 	}, nil
 }
@@ -1866,8 +2109,71 @@ func (s *Service) GetPluginRun(ctx context.Context, runID string) (*PluginRun, e
 	return &r, nil
 }
 
-// ListPluginRuns returns recent plugin runs, optionally filtered by bindingID.
+// PluginRunFor is one run, for someone who can see its binding (admins
+// see every run); ErrNotFound otherwise.
+func (s *Service) PluginRunFor(ctx context.Context, a Actor, runID string) (*PluginRun, error) {
+	run, err := s.GetPluginRun(ctx, runID)
+	if err != nil || pluginSeesAll(a) {
+		return run, err
+	}
+	visible, err := s.visiblePluginBindings(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	if !visible[run.BindingID] {
+		return nil, ErrNotFound
+	}
+	return run, nil
+}
+
+// PluginRunsFor lists recent runs (of bindingID when set) of the bindings a
+// can see: every binding for admins, those whose scope folder they can open
+// for anyone else.
+func (s *Service) PluginRunsFor(ctx context.Context, a Actor, bindingID string, limit int) ([]PluginRun, error) {
+	if pluginSeesAll(a) {
+		return s.ListPluginRuns(ctx, bindingID, limit)
+	}
+	visible, err := s.visiblePluginBindings(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for id := range visible {
+		if bindingID == "" || id == bindingID {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return []PluginRun{}, nil
+	}
+	return s.listPluginRuns(ctx, ids, limit)
+}
+
+func (s *Service) visiblePluginBindings(ctx context.Context, a Actor) (map[string]bool, error) {
+	bindings, err := s.ListPluginBindings(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(bindings))
+	for _, b := range bindings {
+		out[b.ID] = true
+	}
+	return out, nil
+}
+
+// ListPluginRuns returns recent plugin runs, optionally filtered by
+// bindingID, whoever is asking (callers showing them to a person use
+// PluginRunsFor).
 func (s *Service) ListPluginRuns(ctx context.Context, bindingID string, limit int) ([]PluginRun, error) {
+	if bindingID != "" {
+		return s.listPluginRuns(ctx, []string{bindingID}, limit)
+	}
+	return s.listPluginRuns(ctx, nil, limit)
+}
+
+// listPluginRuns lists the newest runs of the given bindings (all runs for
+// none).
+func (s *Service) listPluginRuns(ctx context.Context, bindingIDs []string, limit int) ([]PluginRun, error) {
 	if err := s.EnsurePlugins(ctx); err != nil {
 		return nil, err
 	}
@@ -1878,13 +2184,19 @@ func (s *Service) ListPluginRuns(ctx context.Context, bindingID string, limit in
 		rows pgx.Rows
 		err  error
 	)
-	if bindingID != "" {
+	if len(bindingIDs) > 0 {
+		args := []any{limit}
+		marks := make([]string, len(bindingIDs))
+		for i, id := range bindingIDs {
+			args = append(args, id)
+			marks[i] = fmt.Sprintf("$%d", i+2)
+		}
 		rows, err = s.DB.Query(ctx, `SELECT
 			id, binding_id, plugin_id, action_id, trigger, scope_path, target_node_id,
 			worker_job_id, actor_id, status, COALESCE(progress,0), COALESCE(stage,''), COALESCE(display_name,''),
 			input_json, result_json, logs_json, error,
 			created_node_id, created_filename, run_ms, created_at, finished_at
-			FROM plugin_runs WHERE binding_id = $1 ORDER BY created_at DESC LIMIT $2`, bindingID, limit)
+			FROM plugin_runs WHERE binding_id IN (`+strings.Join(marks, ",")+`) ORDER BY created_at DESC LIMIT $1`, args...)
 	} else {
 		rows, err = s.DB.Query(ctx, `SELECT
 			id, binding_id, plugin_id, action_id, trigger, scope_path, target_node_id,

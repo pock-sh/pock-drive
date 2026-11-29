@@ -108,6 +108,7 @@ export async function runDaemon(cfg: DaemonConfig): Promise<void> {
             onProgress: (pct, detail) => {
               void post(`/api/worker/v1/jobs/${env.job_id}/progress`, {
                 worker_id: cfg.workerId,
+                lease_token: env.lease_token,
                 progress: Math.round(pct),
                 stage: detail?.stage || "",
                 display_name: detail?.display_name || "",
@@ -117,6 +118,7 @@ export async function runDaemon(cfg: DaemonConfig): Promise<void> {
           if (res.status === "ok") {
             await post(`/api/worker/v1/jobs/${env.job_id}/complete`, {
               worker_id: cfg.workerId,
+              lease_token: env.lease_token,
               result: res.result || {},
               logs: res.logs,
               run_ms: res.run_ms,
@@ -135,6 +137,7 @@ export async function runDaemon(cfg: DaemonConfig): Promise<void> {
           } else {
             await post(`/api/worker/v1/jobs/${env.job_id}/fail`, {
               worker_id: cfg.workerId,
+              lease_token: env.lease_token,
               error: res.error || "unknown error",
               logs: res.logs,
             });

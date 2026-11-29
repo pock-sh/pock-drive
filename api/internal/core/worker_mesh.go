@@ -3,15 +3,21 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -89,7 +95,11 @@ type JobEnvelope struct {
 	Params       map[string]any `json:"params,omitempty"`
 	SnapshotB64  string         `json:"snapshot_b64,omitempty"`
 	LeaseSeconds int            `json:"lease_seconds"`
-	CallbackBase string         `json:"callback_base,omitempty"`
+	// LeaseToken is the secret of this claim: progress, complete, suspend
+	// and fail are accepted only with it (and the claiming worker_id), so
+	// no other holder of the worker token can answer for the job.
+	LeaseToken   string `json:"lease_token,omitempty"`
+	CallbackBase string `json:"callback_base,omitempty"`
 }
 
 // WorkerMeshSummary holds aggregate telemetry for the Admin -> Workers dashboard.
@@ -122,19 +132,18 @@ type ThumbnailRecipe struct {
 }
 
 type workerMeshState struct {
-	mu         sync.Mutex
-	notifyCh   chan struct{}
-	thumbWait  map[string][]chan struct{} // output_key -> waiting HTTP callers
-	pushAuth   map[string]string          // worker_id -> optional auth header
-	httpClient *http.Client
+	mu        sync.Mutex
+	ready     bool // the tables exist (EnsureWorkerMesh ran once)
+	notifyCh  chan struct{}
+	thumbWait map[string][]chan struct{} // output_key -> waiting HTTP callers
+	pushAuth  map[string]string          // worker_id -> optional auth header
 }
 
 func newWorkerMeshState() *workerMeshState {
 	return &workerMeshState{
-		notifyCh:   make(chan struct{}),
-		thumbWait:  map[string][]chan struct{}{},
-		pushAuth:   map[string]string{},
-		httpClient: &http.Client{Timeout: 45 * time.Second},
+		notifyCh:  make(chan struct{}),
+		thumbWait: map[string][]chan struct{}{},
+		pushAuth:  map[string]string{},
 	}
 }
 
@@ -198,6 +207,13 @@ func (s *Service) EnsureWorkerMesh(ctx context.Context) error {
 	if s.workerMesh == nil {
 		s.workerMesh = newWorkerMeshState()
 	}
+	m := s.workerMesh
+	m.mu.Lock()
+	ready := m.ready
+	m.mu.Unlock()
+	if ready {
+		return nil
+	}
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS worker_nodes (
 			id TEXT PRIMARY KEY,
@@ -214,6 +230,7 @@ func (s *Service) EnsureWorkerMesh(ctx context.Context) error {
 			jobs_failed INTEGER NOT NULL DEFAULT 0,
 			avg_run_ms INTEGER NOT NULL DEFAULT 0,
 			endpoint_url TEXT NOT NULL DEFAULT '',
+			endpoint_trusted INTEGER NOT NULL DEFAULT 0,
 			platform TEXT NOT NULL DEFAULT '',
 			started_at TEXT NOT NULL,
 			seen_at TEXT NOT NULL
@@ -248,7 +265,8 @@ func (s *Service) EnsureWorkerMesh(ctx context.Context) error {
 			created_at TEXT NOT NULL,
 			started_at TEXT NOT NULL DEFAULT '',
 			finished_at TEXT NOT NULL DEFAULT '',
-			lease_until TEXT NOT NULL DEFAULT ''
+			lease_until TEXT NOT NULL DEFAULT '',
+			lease_token TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_worker_jobs_status_prio ON worker_jobs(status, priority DESC, created_at ASC)`,
 		`CREATE INDEX IF NOT EXISTS idx_worker_jobs_dedupe ON worker_jobs(dedupe_key)`,
@@ -258,6 +276,14 @@ func (s *Service) EnsureWorkerMesh(ctx context.Context) error {
 			return fmt.Errorf("ensure worker mesh: %w", err)
 		}
 	}
+	// Columns added after the tables first shipped: an error means the
+	// column is there already (neither dialect has ADD COLUMN IF NOT EXISTS
+	// in common), as for plugin_runs.
+	_, _ = s.DB.Exec(ctx, `ALTER TABLE worker_nodes ADD COLUMN endpoint_trusted INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.DB.Exec(ctx, `ALTER TABLE worker_jobs ADD COLUMN lease_token TEXT NOT NULL DEFAULT ''`)
+	m.mu.Lock()
+	m.ready = true
+	m.mu.Unlock()
 	return nil
 }
 
@@ -433,6 +459,23 @@ func (s *Service) EnsureThumbnail(ctx context.Context, nodeID uuid.UUID, c *Cont
 	}
 }
 
+// ThumbnailSource is the content an extension thumbnail is made from: a
+// host-mount file or a stored version of a drive file. A generated file is
+// ErrNotFound (the caller falls back to the built-in thumbnail): opening
+// its content builds it, which asking for a thumbnail must never do.
+func (s *Service) ThumbnailSource(ctx context.Context, a Actor, id uuid.UUID) (*Content, error) {
+	if m, rel, ok := s.resolveHostNode(ctx, id); ok {
+		return s.hostDownload(ctx, a, m, rel)
+	}
+	if _, found, err := s.loadGenerated(ctx, s.DB, a, id); found || err != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrNotFound
+	}
+	return s.Download(ctx, a, id, "")
+}
+
 type enqueueJobIn struct {
 	DedupeKey     string
 	Kind          string
@@ -521,11 +564,140 @@ type WorkerRegisterIn struct {
 	Platform     string   `json:"platform"`
 	EndpointURL  string   `json:"endpoint_url"`
 	AuthHeader   string   `json:"auth_header"`
+	// ByAdmin marks a push endpoint an admin registered (POST
+	// /api/v1/admin/workers/push): only such an endpoint may be on this
+	// machine, on a link-local or cloud-metadata address, or be the
+	// server itself. Never decoded from a request body.
+	ByAdmin bool `json:"-"`
+}
+
+// checkPushEndpoint refuses a push endpoint that isn't a plain http(s) URL,
+// and (unless an admin registered it) one whose host is literally an
+// address a worker may not make the server call. A name is checked again,
+// on the address actually dialled, every time a job is pushed.
+func (s *Service) checkPushEndpoint(raw string, byAdmin bool) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
+		return errf(ErrInvalid, "endpoint_url must be an http:// or https:// URL with a host")
+	}
+	if byAdmin {
+		return nil
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
+		if err := s.pushAddrAllowed(ip); err != nil {
+			return errf(ErrInvalid, err.Error()+"; an admin can register it as a push worker")
+		}
+	}
+	return nil
+}
+
+// pushBlocked are addresses a push endpoint a worker registered may never
+// reach, besides loopback, link-local (169.254.169.254 among them),
+// unspecified and multicast: the cloud metadata services that live
+// elsewhere. Private LAN ranges are allowed: workers on the LAN are the
+// usual case for a self-hosted drive.
+var pushBlocked = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range []string{"0.0.0.0/8", "100.100.100.200/32", "fd00:ec2::254/128", "::/128"} {
+		out = append(out, netip.MustParsePrefix(p))
+	}
+	return out
+}()
+
+// pushAddrAllowed says whether the server may connect to ip for a push
+// endpoint a worker (not an admin) registered.
+func (s *Service) pushAddrAllowed(ip netip.Addr) error {
+	ip = ip.Unmap()
+	if !ip.IsValid() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+		return fmt.Errorf("push endpoint address %s is not allowed", ip)
+	}
+	for _, p := range pushBlocked {
+		if p.Contains(ip) {
+			return fmt.Errorf("push endpoint address %s is not allowed", ip)
+		}
+	}
+	if s.isOwnAddr(ip) {
+		return fmt.Errorf("push endpoint address %s is this server", ip)
+	}
+	return nil
+}
+
+// isOwnAddr reports whether ip is one of this machine's addresses or one
+// the server's public URL resolves to.
+func (s *Service) isOwnAddr(ip netip.Addr) bool {
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Unmap() == ip {
+				return true
+			}
+		}
+	}
+	if u, err := url.Parse(s.PublicURL); err == nil && u.Hostname() != "" {
+		if own, err := netip.ParseAddr(u.Hostname()); err == nil {
+			return own.Unmap() == ip
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname()); err == nil {
+			for _, own := range ips {
+				if own.Unmap() == ip {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// pushClient is the client a job is pushed with. Redirects are never
+// followed. For an endpoint a worker registered, every address is checked
+// where it is dialled (after DNS), so a name that resolves, or re-resolves,
+// to a refused address is refused when it connects; no proxy is used, as
+// one would dial for it.
+func (s *Service) pushClient(trusted bool) *http.Client {
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if trusted {
+		return &http.Client{Timeout: 45 * time.Second, CheckRedirect: noRedirect}
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			return fmt.Errorf("unresolved address %q", host)
+		}
+		return s.pushAddrAllowed(ip)
+	}}
+	return &http.Client{
+		Timeout:       45 * time.Second,
+		Transport:     &http.Transport{DialContext: dialer.DialContext, Proxy: nil, MaxIdleConns: 10, IdleConnTimeout: 30 * time.Second},
+		CheckRedirect: noRedirect,
+	}
+}
+
+func newLeaseToken() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func (s *Service) RegisterWorker(ctx context.Context, in WorkerRegisterIn) (*WorkerNode, error) {
 	if err := s.EnsureWorkerMesh(ctx); err != nil {
 		return nil, err
+	}
+	in.EndpointURL = strings.TrimSpace(in.EndpointURL)
+	if err := s.checkPushEndpoint(in.EndpointURL, in.ByAdmin); err != nil {
+		return nil, err
+	}
+	trusted := 0
+	if in.ByAdmin && in.EndpointURL != "" {
+		trusted = 1
 	}
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
@@ -533,7 +705,7 @@ func (s *Service) RegisterWorker(ctx context.Context, in WorkerRegisterIn) (*Wor
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		name = "worker-" + id[:8]
+		name = "worker-" + id[:min(8, len(id))]
 	}
 	kind := strings.TrimSpace(in.Kind)
 	if kind == "" {
@@ -548,22 +720,27 @@ func (s *Service) RegisterWorker(ctx context.Context, in WorkerRegisterIn) (*Wor
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
 	_, err := s.DB.Exec(ctx, `INSERT INTO worker_nodes (
-		id, name, kind, capabilities_json, local_mounts_json, slots, active_jobs, status, endpoint_url, platform, started_at, seen_at
-	) VALUES ($1,$2,$3,$4,$5,$6,0,'online',$7,$8,$9,$9)
+		id, name, kind, capabilities_json, local_mounts_json, slots, active_jobs, status, endpoint_url, endpoint_trusted, platform, started_at, seen_at
+	) VALUES ($1,$2,$3,$4,$5,$6,0,'online',$7,$10,$8,$9,$9)
 	ON CONFLICT(id) DO UPDATE SET
 		name=excluded.name, kind=excluded.kind, capabilities_json=excluded.capabilities_json,
 		local_mounts_json=excluded.local_mounts_json, slots=excluded.slots,
 		status=CASE WHEN worker_nodes.status='paused' THEN 'paused' ELSE 'online' END,
-		endpoint_url=excluded.endpoint_url, platform=excluded.platform, seen_at=excluded.seen_at`,
-		id, name, kind, string(capsB), string(mountsB), slots, strings.TrimSpace(in.EndpointURL), strings.TrimSpace(in.Platform), now)
+		endpoint_url=excluded.endpoint_url, endpoint_trusted=excluded.endpoint_trusted,
+		platform=excluded.platform, seen_at=excluded.seen_at`,
+		id, name, kind, string(capsB), string(mountsB), slots, in.EndpointURL, strings.TrimSpace(in.Platform), now, trusted)
 	if err != nil {
 		return nil, err
 	}
+	s.mesh().mu.Lock()
 	if strings.TrimSpace(in.AuthHeader) != "" {
-		s.mesh().mu.Lock()
 		s.mesh().pushAuth[id] = strings.TrimSpace(in.AuthHeader)
-		s.mesh().mu.Unlock()
+	} else {
+		// A worker re-registering an id without one must not inherit
+		// the header an admin gave that id.
+		delete(s.mesh().pushAuth, id)
 	}
+	s.mesh().mu.Unlock()
 	return &WorkerNode{
 		ID: id, Name: name, Kind: kind, Capabilities: in.Capabilities, LocalMounts: in.LocalMounts,
 		Slots: slots, Status: "online", EndpointURL: in.EndpointURL, Platform: in.Platform,
@@ -663,13 +840,13 @@ func capsSatisfied(workerCaps, required []string) bool {
 
 func (s *Service) requeueExpiredLeases(ctx context.Context) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, _ = s.DB.Exec(ctx, `UPDATE worker_jobs SET status='queued', worker_id='', lease_until=''
+	_, _ = s.DB.Exec(ctx, `UPDATE worker_jobs SET status='queued', worker_id='', lease_until='', lease_token=''
 		WHERE status='running' AND lease_until <> '' AND lease_until < $1 AND attempts < max_attempts`, now)
-	_, _ = s.DB.Exec(ctx, `UPDATE worker_jobs SET status='failed', error_msg='worker lease expired', finished_at=$1
+	_, _ = s.DB.Exec(ctx, `UPDATE worker_jobs SET status='failed', error_msg='worker lease expired', finished_at=$1, lease_token=''
 		WHERE status='running' AND lease_until <> '' AND lease_until < $1 AND attempts >= max_attempts`, now)
 }
 
-func (s *Service) buildJobEnvelope(ctx context.Context, jobID, kind, extID, op, fileName, objKey, outKey, mimeType string, fileSize int64, paramsJSON, script, snap string, leaseSec int) (*JobEnvelope, error) {
+func (s *Service) buildJobEnvelope(ctx context.Context, jobID, kind, extID, op, fileName, objKey, outKey, mimeType string, fileSize int64, paramsJSON, script, snap string, leaseSec int, leaseToken string) (*JobEnvelope, error) {
 	env := &JobEnvelope{
 		JobID:        jobID,
 		Kind:         kind,
@@ -683,6 +860,7 @@ func (s *Service) buildJobEnvelope(ctx context.Context, jobID, kind, extID, op, 
 		Script:       script,
 		SnapshotB64:  snap,
 		LeaseSeconds: leaseSec,
+		LeaseToken:   leaseToken,
 		CallbackBase: strings.TrimRight(s.PublicURL, "/"),
 	}
 	if paramsJSON != "" {
@@ -698,7 +876,11 @@ func (s *Service) buildJobEnvelope(ctx context.Context, jobID, kind, extID, op, 
 	if outKey != "" {
 		if kind == "plugin" && strings.HasPrefix(outKey, "plugin-run:") {
 			runID := strings.TrimPrefix(outKey, "plugin-run:")
-			env.OutputURL = strings.TrimRight(s.PublicURL, "/") + "/api/worker/v1/plugin-uploads/" + runID + "?token=" + s.signPluginUploadToken(runID)
+			u, err := s.pluginUploadURL(ctx, runID)
+			if err != nil {
+				return nil, err
+			}
+			env.OutputURL = u
 			env.OutputMime = "application/octet-stream"
 			if env.LeaseSeconds < 600 {
 				env.LeaseSeconds = 600
@@ -792,12 +974,13 @@ func (s *Service) tryClaimOnce(ctx context.Context, workerID string, workerCaps 
 		if !capsSatisfied(workerCaps, reqCaps) {
 			continue
 		}
-		tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='running', worker_id=$1, attempts=attempts+1, started_at=$2, lease_until=$3
-			WHERE id=$4 AND status='queued'`, workerID, nowStr, leaseStr, c.id)
+		lease := newLeaseToken()
+		tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='running', worker_id=$1, attempts=attempts+1, started_at=$2, lease_until=$3, lease_token=$5
+			WHERE id=$4 AND status='queued'`, workerID, nowStr, leaseStr, c.id, lease)
 		if err != nil || tag.RowsAffected() == 0 {
 			continue
 		}
-		return s.buildJobEnvelope(ctx, c.id, c.kind, c.extID, c.op, c.fileName, c.objKey, c.outKey, c.mime, c.size, c.paramsJSON, c.script, c.snap, leaseSec)
+		return s.buildJobEnvelope(ctx, c.id, c.kind, c.extID, c.op, c.fileName, c.objKey, c.outKey, c.mime, c.size, c.paramsJSON, c.script, c.snap, leaseSec, lease)
 	}
 	return nil, nil
 }
@@ -820,18 +1003,19 @@ func (s *Service) tryPushDispatch(jobID string) {
 	var reqCaps []string
 	_ = json.Unmarshal([]byte(reqJSON), &reqCaps)
 
-	rows, err := s.DB.Query(ctx, `SELECT id, capabilities_json, endpoint_url FROM worker_nodes
+	rows, err := s.DB.Query(ctx, `SELECT id, capabilities_json, endpoint_url, endpoint_trusted FROM worker_nodes
 		WHERE status='online' AND endpoint_url <> '' AND kind IN ('lambda', 'firecracker', 'webhook')`)
 	if err != nil {
 		return
 	}
 	type pw struct {
 		id, capsJSON, url string
+		trusted           int
 	}
 	var pushWorkers []pw
 	for rows.Next() {
 		var w pw
-		if rows.Scan(&w.id, &w.capsJSON, &w.url) == nil {
+		if rows.Scan(&w.id, &w.capsJSON, &w.url, &w.trusted) == nil {
 			pushWorkers = append(pushWorkers, w)
 		}
 	}
@@ -844,20 +1028,28 @@ func (s *Service) tryPushDispatch(jobID string) {
 			continue
 		}
 		now := time.Now().UTC()
-		tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='running', worker_id=$1, attempts=attempts+1, started_at=$2, lease_until=$3
-			WHERE id=$4 AND status='queued'`, w.id, now.Format(time.RFC3339Nano), now.Add(120*time.Second).Format(time.RFC3339Nano), jobID)
+		lease := newLeaseToken()
+		tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='running', worker_id=$1, attempts=attempts+1, started_at=$2, lease_until=$3, lease_token=$5
+			WHERE id=$4 AND status='queued'`, w.id, now.Format(time.RFC3339Nano), now.Add(120*time.Second).Format(time.RFC3339Nano), jobID, lease)
 		if err != nil || tag.RowsAffected() == 0 {
 			return
 		}
-		env, err := s.buildJobEnvelope(ctx, jobID, kind, extID, op, fileName, objKey, outKey, mimeType, fileSize, paramsJSON, script, snap, 120)
+		// What a push worker answers is shown to whoever started the job
+		// (a plugin run's error) only as the push protocol's fields from a
+		// 2xx answer; transport errors and other answers are described in
+		// full to admins (the job) and only generically on the run.
+		fail := func(adminMsg, publicMsg string, logs []string) {
+			_ = s.failWorkerJob(ctx, jobID, w.id, lease, adminMsg, publicMsg, logs)
+		}
+		env, err := s.buildJobEnvelope(ctx, jobID, kind, extID, op, fileName, objKey, outKey, mimeType, fileSize, paramsJSON, script, snap, 120, lease)
 		if err != nil {
-			_ = s.FailWorkerJob(ctx, jobID, w.id, err.Error(), nil)
+			fail(err.Error(), "the job could not be prepared", nil)
 			return
 		}
 		body, _ := json.Marshal(env)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
 		if err != nil {
-			_ = s.FailWorkerJob(ctx, jobID, w.id, err.Error(), nil)
+			fail(err.Error(), "the push worker could not be reached", nil)
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -868,9 +1060,9 @@ func (s *Service) tryPushDispatch(jobID string) {
 			req.Header.Set("Authorization", auth)
 		}
 		t0 := time.Now()
-		resp, err := s.mesh().httpClient.Do(req)
+		resp, err := s.pushClient(w.trusted == 1).Do(req)
 		if err != nil {
-			_ = s.FailWorkerJob(ctx, jobID, w.id, "push dispatch error: "+err.Error(), nil)
+			fail("push dispatch error: "+err.Error(), "the push worker could not be reached", nil)
 			return
 		}
 		var out struct {
@@ -880,28 +1072,51 @@ func (s *Service) tryPushDispatch(jobID string) {
 			Logs        []string       `json:"logs"`
 			SnapshotB64 string         `json:"snapshot_b64"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&out)
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out)
 		resp.Body.Close()
-		if resp.StatusCode >= 300 || out.Status == "error" {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			msg := fmt.Sprintf("push worker HTTP %d", resp.StatusCode)
+			if decodeErr == nil && out.Error != "" {
+				msg += ": " + out.Error
+			}
+			fail(msg, fmt.Sprintf("the push worker answered HTTP %d", resp.StatusCode), nil)
+			return
+		}
+		if decodeErr != nil {
+			fail("push worker answer is not JSON: "+decodeErr.Error(), "the push worker's answer could not be read", nil)
+			return
+		}
+		if out.Status == "error" {
 			msg := out.Error
 			if msg == "" {
-				msg = fmt.Sprintf("push worker HTTP %d", resp.StatusCode)
+				msg = "push worker reported an error"
 			}
-			_ = s.FailWorkerJob(ctx, jobID, w.id, msg, out.Logs)
+			_ = s.FailWorkerJob(ctx, jobID, w.id, lease, msg, out.Logs)
 			return
 		}
 		if out.Status == "suspend" {
-			_ = s.SuspendWorkerJob(ctx, jobID, w.id, out.SnapshotB64, out.Logs)
+			_ = s.SuspendWorkerJob(ctx, jobID, w.id, lease, out.SnapshotB64, out.Logs)
 			return
 		}
-		_ = s.CompleteWorkerJob(ctx, jobID, w.id, out.Result, out.Logs, time.Since(t0).Milliseconds())
+		_ = s.CompleteWorkerJob(ctx, jobID, w.id, lease, out.Result, out.Logs, time.Since(t0).Milliseconds())
 		return
 	}
 }
 
-func (s *Service) ProgressWorkerJob(ctx context.Context, jobID, workerID string, progress int, stage, displayName string) error {
+// errNotLeased answers a worker that reports on a job it does not hold:
+// not running, claimed by another worker, or claimed again since.
+func errNotLeased() error {
+	return errf(ErrNotFound, "no running job with that id is leased to this worker")
+}
+
+// ProgressWorkerJob renews the lease of a running job held by workerID
+// under leaseToken; it is ErrNotFound for any other caller.
+func (s *Service) ProgressWorkerJob(ctx context.Context, jobID, workerID, leaseToken string, progress int, stage, displayName string) error {
 	if err := s.EnsureWorkerMesh(ctx); err != nil {
 		return err
+	}
+	if workerID == "" || leaseToken == "" {
+		return errNotLeased()
 	}
 	if progress < 0 {
 		progress = 0
@@ -910,15 +1125,26 @@ func (s *Service) ProgressWorkerJob(ctx context.Context, jobID, workerID string,
 		progress = 100
 	}
 	lease := time.Now().UTC().Add(120 * time.Second).Format(time.RFC3339Nano)
-	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET progress=$1, lease_until=$2 WHERE id=$3 AND worker_id=$4 AND status='running'`,
-		progress, lease, jobID, workerID)
+	tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET progress=$1, lease_until=$2 WHERE id=$3 AND worker_id=$4 AND lease_token=$5 AND status='running'`,
+		progress, lease, jobID, workerID, leaseToken)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotLeased()
+	}
 	s.onPluginWorkerJobProgress(ctx, jobID, progress, strings.TrimSpace(stage), strings.TrimSpace(displayName))
-	return err
+	return nil
 }
 
-func (s *Service) CompleteWorkerJob(ctx context.Context, jobID, workerID string, result map[string]any, logs []string, runMs int64) error {
+// CompleteWorkerJob finishes a running job held by workerID under
+// leaseToken; it is ErrNotFound for any other caller.
+func (s *Service) CompleteWorkerJob(ctx context.Context, jobID, workerID, leaseToken string, result map[string]any, logs []string, runMs int64) error {
 	if err := s.EnsureWorkerMesh(ctx); err != nil {
 		return err
+	}
+	if workerID == "" || leaseToken == "" {
+		return errNotLeased()
 	}
 	var outKey, startedStr string
 	_ = s.DB.QueryRow(ctx, `SELECT output_key, started_at FROM worker_jobs WHERE id=$1`, jobID).Scan(&outKey, &startedStr)
@@ -930,18 +1156,20 @@ func (s *Service) CompleteWorkerJob(ctx context.Context, jobID, workerID string,
 	resB, _ := json.Marshal(result)
 	logsB, _ := json.Marshal(logs)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='done', progress=100, result_json=$1, logs_json=$2, run_ms=$3, finished_at=$4, lease_until='' WHERE id=$5`,
-		string(resB), string(logsB), runMs, now, jobID)
+	tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='done', progress=100, result_json=$1, logs_json=$2, run_ms=$3, finished_at=$4, lease_until='', lease_token=''
+		WHERE id=$5 AND worker_id=$6 AND lease_token=$7 AND status='running'`,
+		string(resB), string(logsB), runMs, now, jobID, workerID, leaseToken)
 	if err != nil {
 		return err
 	}
-	if workerID != "" {
-		_, _ = s.DB.Exec(ctx, `UPDATE worker_nodes SET
-			jobs_completed = jobs_completed + 1,
-			avg_run_ms = CASE WHEN jobs_completed = 0 THEN $1 ELSE ((avg_run_ms * jobs_completed) + $1) / (jobs_completed + 1) END,
-			seen_at = $2
-			WHERE id = $3`, runMs, now, workerID)
+	if tag.RowsAffected() == 0 {
+		return errNotLeased()
 	}
+	_, _ = s.DB.Exec(ctx, `UPDATE worker_nodes SET
+		jobs_completed = jobs_completed + 1,
+		avg_run_ms = CASE WHEN jobs_completed = 0 THEN $1 ELSE ((avg_run_ms * jobs_completed) + $1) / (jobs_completed + 1) END,
+		seen_at = $2
+		WHERE id = $3`, runMs, now, workerID)
 	s.mesh().wakeThumbWaiters(outKey)
 	if strings.HasPrefix(outKey, "plugin-run:") {
 		s.onPluginWorkerJobDone(ctx, jobID, result, logs, runMs)
@@ -949,24 +1177,48 @@ func (s *Service) CompleteWorkerJob(ctx context.Context, jobID, workerID string,
 	return nil
 }
 
-func (s *Service) SuspendWorkerJob(ctx context.Context, jobID, workerID, snapshotB64 string, logs []string) error {
+// SuspendWorkerJob parks a running job held by workerID under leaseToken
+// with its snapshot; it is ErrNotFound for any other caller.
+func (s *Service) SuspendWorkerJob(ctx context.Context, jobID, workerID, leaseToken, snapshotB64 string, logs []string) error {
 	if err := s.EnsureWorkerMesh(ctx); err != nil {
 		return err
 	}
+	if workerID == "" || leaseToken == "" {
+		return errNotLeased()
+	}
 	logsB, _ := json.Marshal(logs)
-	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='suspended', snapshot_b64=$1, logs_json=$2, lease_until='' WHERE id=$3`,
-		snapshotB64, string(logsB), jobID)
-	return err
+	tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='suspended', snapshot_b64=$1, logs_json=$2, lease_until='', lease_token=''
+		WHERE id=$3 AND worker_id=$4 AND lease_token=$5 AND status='running'`,
+		snapshotB64, string(logsB), jobID, workerID, leaseToken)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotLeased()
+	}
+	return nil
 }
 
-func (s *Service) FailWorkerJob(ctx context.Context, jobID, workerID, errMsg string, logs []string) error {
+// FailWorkerJob fails (or requeues) a running job held by workerID under
+// leaseToken; it is ErrNotFound for any other caller.
+func (s *Service) FailWorkerJob(ctx context.Context, jobID, workerID, leaseToken, errMsg string, logs []string) error {
+	return s.failWorkerJob(ctx, jobID, workerID, leaseToken, errMsg, errMsg, logs)
+}
+
+// failWorkerJob records errMsg on the job (admins see it) and publicMsg on
+// a plugin run the job belongs to (whoever started the run sees it).
+func (s *Service) failWorkerJob(ctx context.Context, jobID, workerID, leaseToken, errMsg, publicMsg string, logs []string) error {
 	if err := s.EnsureWorkerMesh(ctx); err != nil {
 		return err
+	}
+	if workerID == "" || leaseToken == "" {
+		return errNotLeased()
 	}
 	var attempts, maxAttempts int
 	var outKey string
-	if err := s.DB.QueryRow(ctx, `SELECT attempts, max_attempts, output_key FROM worker_jobs WHERE id=$1`, jobID).Scan(&attempts, &maxAttempts, &outKey); err != nil {
-		return err
+	if err := s.DB.QueryRow(ctx, `SELECT attempts, max_attempts, output_key FROM worker_jobs WHERE id=$1 AND worker_id=$2 AND lease_token=$3 AND status='running'`,
+		jobID, workerID, leaseToken).Scan(&attempts, &maxAttempts, &outKey); err != nil {
+		return errNotLeased()
 	}
 	logsB, _ := json.Marshal(logs)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -975,21 +1227,27 @@ func (s *Service) FailWorkerJob(ctx context.Context, jobID, workerID, errMsg str
 	if attempts < maxAttempts && !nonRetryable {
 		nextStatus = "queued"
 	}
-	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status=$1, error_msg=$2, logs_json=$3, worker_id=CASE WHEN $1='queued' THEN '' ELSE worker_id END,
-		finished_at=CASE WHEN $1='failed' THEN $4 ELSE '' END, lease_until='' WHERE id=$5`,
-		nextStatus, errMsg, string(logsB), now, jobID)
+	tag, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status=$1, error_msg=$2, logs_json=$3, worker_id=CASE WHEN $1='queued' THEN '' ELSE worker_id END,
+		finished_at=CASE WHEN $1='failed' THEN $4 ELSE '' END, lease_until='', lease_token=''
+		WHERE id=$5 AND worker_id=$6 AND lease_token=$7 AND status='running'`,
+		nextStatus, errMsg, string(logsB), now, jobID, workerID, leaseToken)
 	if err != nil {
 		return err
 	}
-	if workerID != "" {
-		_, _ = s.DB.Exec(ctx, `UPDATE worker_nodes SET jobs_failed = jobs_failed + 1, seen_at = $1 WHERE id = $2`, now, workerID)
+	if tag.RowsAffected() == 0 {
+		return errNotLeased()
 	}
+	_, _ = s.DB.Exec(ctx, `UPDATE worker_nodes SET jobs_failed = jobs_failed + 1, seen_at = $1 WHERE id = $2`, now, workerID)
 	if nextStatus == "queued" {
 		s.mesh().broadcastJob()
 	} else {
 		s.mesh().wakeThumbWaiters(outKey)
 		if strings.HasPrefix(outKey, "plugin-run:") {
-			s.onPluginWorkerJobFailed(ctx, jobID, errMsg, logs)
+			var runLogs []string
+			if publicMsg == errMsg {
+				runLogs = logs
+			}
+			s.onPluginWorkerJobFailed(ctx, jobID, publicMsg, runLogs)
 		}
 	}
 	return nil
@@ -999,7 +1257,7 @@ func (s *Service) RetryWorkerJob(ctx context.Context, jobID string) error {
 	if err := s.EnsureWorkerMesh(ctx); err != nil {
 		return err
 	}
-	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='queued', worker_id='', error_msg='', attempts=0, progress=0, finished_at='', lease_until='' WHERE id=$1`, jobID)
+	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='queued', worker_id='', error_msg='', attempts=0, progress=0, finished_at='', lease_until='', lease_token='' WHERE id=$1`, jobID)
 	if err == nil {
 		s.mesh().broadcastJob()
 		go s.tryPushDispatch(jobID)
@@ -1012,7 +1270,7 @@ func (s *Service) CancelWorkerJob(ctx context.Context, jobID string) error {
 		return err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='cancelled', finished_at=$1, lease_until='' WHERE id=$2 AND status IN ('queued','running','suspended')`, now, jobID)
+	_, err := s.DB.Exec(ctx, `UPDATE worker_jobs SET status='cancelled', finished_at=$1, lease_until='', lease_token='' WHERE id=$2 AND status IN ('queued','running','suspended')`, now, jobID)
 	return err
 }
 
@@ -1139,7 +1397,7 @@ func (s *Service) WarmFolderThumbnails(ctx context.Context, a Actor, folderID uu
 				continue
 			}
 			res.TotalMedia++
-			c, cerr := s.Download(ctx, a, item.ID, "")
+			c, cerr := s.ThumbnailSource(ctx, a, item.ID)
 			if cerr != nil || c == nil || c.Key == "" {
 				continue
 			}
