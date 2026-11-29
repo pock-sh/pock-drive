@@ -401,7 +401,7 @@ func (s *Service) TokenUser(ctx context.Context, raw string) (*User, *TokenScope
 	allowed := u.Capabilities.APIAccess
 	if scope.Kind == "mount" {
 		allowed = u.Capabilities.Mount
-	} else if scope.Kind == "federated" {
+	} else if scope.Kind == "federated" || scope.Kind == "session" {
 		allowed = true
 	}
 	if u.DisabledAt != nil || !allowed {
@@ -504,8 +504,8 @@ func (s *Service) UpsertLocalUser(ctx context.Context, username, email, name, ro
 	}
 	if existing != nil {
 		_, err := s.DB.Exec(ctx, `UPDATE users SET username = $2, email = $3, name = $4, base_role = $5, is_staff = $6, disabled_at = NULL,
-			password_hash = CASE WHEN $7 <> '' THEN $7 ELSE password_hash END,
-			password_changed_at = CASE WHEN $7 <> '' THEN now() ELSE password_changed_at END
+			password_hash = CASE WHEN $7::text <> '' THEN $7::text ELSE password_hash END,
+			password_changed_at = CASE WHEN $7::text <> '' THEN now() ELSE password_changed_at END
 			WHERE id = $1`, existing.ID, username, email, name, role, staff, passwordHash)
 		if err != nil {
 			if isUnique(err) {
@@ -521,7 +521,7 @@ func (s *Service) UpsertLocalUser(ctx context.Context, username, email, name, ro
 		ph = &passwordHash
 	}
 	u, err := scanUser(s.DB.QueryRow(ctx, `INSERT INTO users (id, subject, username, email, name, is_staff, base_role, password_hash, password_changed_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $8 IS NOT NULL THEN now() ELSE NULL END)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text, CASE WHEN $8::text IS NOT NULL THEN now() ELSE NULL END)
 		RETURNING id, subject, coalesce(username, ''), email, name, is_staff, base_role, capabilities, last_seen_at, disabled_at, writes_paused_at, kind, description, guard_exempt`,
 		newID(), subj, username, email, name, staff, role, ph))
 	if err != nil {

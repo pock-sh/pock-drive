@@ -237,7 +237,7 @@ type Cause struct {
 // TokenScope narrows a personal API token; it can never widen access.
 type TokenScope struct {
 	TokenID  uuid.UUID
-	Kind     string // api | mount
+	Kind     string // api | mount | session (a sign-in token) | federated
 	ReadOnly bool
 	Root     *uuid.UUID
 }

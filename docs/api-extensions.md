@@ -903,18 +903,21 @@ Nothing is stored.
 A vault folder is one whose files the clients encrypt before upload
 (`POCKVLT\x01`: Argon2id key derivation, XChaCha20-Poly1305). The drive only
 stores the folder's key-derivation salt and a verification token; it never
-sees the passphrase or the key.
+sees the passphrase or the key. The records are in the migrations on both
+PostgreSQL and SQLite/libSQL drives, and go with the folder when it is purged.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/v1/vaults` | | 200 `{items: VaultFolder[]}`, newest first, not paged |
-| GET | `/api/v1/nodes/{id}/vault` | | 200 `VaultFolder` |
-| POST | `/api/v1/nodes/{id}/vault` | `{salt_b64, verify_token_b64}` | 201 `VaultFolder` |
-| DELETE | `/api/v1/nodes/{id}/vault` | | 204 |
+| GET | `/api/v1/vaults` | | 200 `{items: VaultFolder[]}`, the vaults the caller can open, newest first, not paged |
+| GET | `/api/v1/nodes/{id}/vault` | | 200 `VaultFolder`. Needs read access to the folder |
+| POST | `/api/v1/nodes/{id}/vault` | `{salt_b64, verify_token_b64}` | 201 `VaultFolder`. Needs manage access to the folder |
+| DELETE | `/api/v1/nodes/{id}/vault` | | 204. Needs manage access to the folder |
 
-> **Permission:** any signed-in person (POST and DELETE not with a read-only
-> token). None of these routes checks the caller's access to the folder, or
-> that `{id}` is an existing folder: `{id}` is used as given.
+> **Permission:** the caller's access to the folder decides, as for any other
+> folder route: someone who can't open it gets 404 `not_found` from all four
+> (and doesn't see it listed); someone who can open it but not manage it
+> (a viewer or contributor) gets 403 `forbidden` from POST and DELETE.
+> POST and DELETE are refused to read-only tokens.
 
 ```jsonc
 // VaultFolder
@@ -922,15 +925,15 @@ sees the passphrase or the key.
   "kdf": "argon2id", "cipher": "xchacha20poly1305", "created_by": "<user id>", "created_at": 1764400000 }
 ```
 
-- **List** returns every vault folder on the drive.
-- **Get** always answers 200: `{"enabled": false, "folder_id": "<id>"}` (with
+- **Get** answers `{"enabled": false, "folder_id": "<id>"}` (with
   `salt_b64`, `verify_token_b64`, `kdf` and `cipher` empty, and no
-  `created_by` or `created_at`) when the folder is not a vault.
+  `created_by` or `created_at`) for a folder that is not a vault. An `{id}`
+  that isn't a UUID, or no such folder, is 404; a file is 422 `invalid`
+  ("only a folder can be a vault").
 - **Enable** needs `salt_b64` and `verify_token_b64` (422 `invalid`
   "folder_id, salt_b64, and verify_token_b64 are required"). On a folder that
   is already a vault it replaces the salt and token and keeps the stored
-  `created_by` and `created_at`, although the answer shows the caller and
-  the current time.
+  `created_by` and `created_at`; the answer is the stored record.
 - **Delete** answers 204 whether or not the folder was a vault. It removes the
   vault record only; files already encrypted stay encrypted.
 
@@ -948,60 +951,82 @@ handler or core function checks `base_role == "admin"` itself, as noted per row.
 | --- | --- | --- | --- |
 | POST | `/api/v1/me/password` | `{current_password, new_password}` (unknown fields are 422) | 204. Changes the caller's own password. `current_password` is checked only when the account already has a password; an account without one (for example a person who signs in through OIDC) sets one without it |
 | POST | `/api/v1/admin/users/{id}/password` | `{password}` (unknown fields are 422) | 204. Admins only (handler checks). Sets the account's password without the old one |
-| POST | `/api/v1/admin/users/{id}/disabled` | `{disabled: bool}` | 200 `{ok: true, disabled}`. Admins only (core checks). `true` sets `disabled_at`, `false` clears it |
-| DELETE | `/api/v1/admin/users/{id}` | | 204. Admins only (core checks). Deletes the account's API tokens, sessions and passkeys, then the account itself |
+| POST | `/api/v1/admin/users/{id}/disabled` | `{disabled: bool}` | 200 `{ok: true, disabled}`. Admins only, not with a read-only token (core checks). `true` sets `disabled_at` and ends the account's sessions, `false` clears it |
+| DELETE | `/api/v1/admin/users/{id}` | | 204. Admins only, not with a read-only token (core checks). Deletes the account with its API tokens, sessions and passkeys, in one transaction |
 
 Behaviour worth knowing:
 
-- **Own password:** the account is looked up by the caller's email among
-  people (`kind = 'person'`); a service account gets 404 `not_found`. Sessions
-  and tokens stay valid after a change.
+- **Password sign-in** (`POST /auth/login`, local and dev auth modes) is
+  throttled per account and per client address: after 10 failed attempts for
+  one account (or one name with no account behind it) within 15 minutes, and
+  50 from one address, every attempt is 429 `rate_limited` (with
+  `Retry-After`) until the window ends, the right password included. An
+  unknown name and a wrong password answer alike. With `issue_token: true`
+  the answer adds `token` and `token_expires_at`: a bearer token of kind
+  `session` (full access, like the cookie) that expires with the session
+  lifetime (30 days, as for the cookie). A disabled
+  account gets 403 `forbidden` once its password is right.
+- **Own password:** the account is the caller's own (by id); a service
+  account gets 404 `not_found`. Only a full sign-in may change it: a session
+  cookie, or a sign-in token that is not read-only or limited to a folder; a
+  personal API token or the drive app's token gets 403 `forbidden`. Wrong
+  current passwords count towards the same throttle as sign-in. Sessions and
+  tokens stay valid after a change.
 - **Admin set password:** works on any account id, an admin's or a service
   account's included. Existing sessions and tokens are not ended. An id that
   isn't a UUID, or no such account, is 404 `not_found`.
-- **Disable / enable:** a disabled account's sessions and tokens are refused
-  (401 `unauthenticated`) while it stays disabled, and work again once it is
-  enabled; nothing is deleted, and the central grant is not touched (compare
-  `/api/v1/admin/users/{id}/revoke` in [People, groups and audit](api.md#people-groups-and-audit-admins)).
-  A body without `disabled` enables the account. An unknown id still answers
-  200. The statement uses SQLite's `strftime`, so disabling fails (500
-  `internal`) on a PostgreSQL drive; enabling does not.
-- **Delete:** a hard delete, not run in one transaction. Rows that still
-  reference the account without `ON DELETE` (files, links and so on) make the
-  final delete fail (500 `internal`) after its tokens, sessions and passkeys
-  are already gone. An unknown id answers 204. No audit event is written.
+- **Disable / enable:** disabling deletes the account's browser sessions; its
+  tokens are refused (401 `unauthenticated`) while it stays disabled and work
+  again once it is enabled. Every way in refuses a disabled account: password
+  and passkey sign-in (403), single sign-on, the dev login, the drive app's
+  device link and the desktop hand-off. The central grant is not touched
+  (compare `/api/v1/admin/users/{id}/revoke` in [People, groups and audit](api.md#people-groups-and-audit-admins)).
+  A body without `disabled` enables the account. An unknown id is 404
+  `not_found`. The change is in the audit log (`user.updated`).
+- **Delete:** a hard delete, all or nothing. An account that files, links,
+  the audit log or other records still refer to can't be deleted: 409
+  `name_conflict`, and nothing is removed (disable it or revoke its access
+  instead). An unknown id is 404. The delete is in the audit log
+  (`user.removed`, reason "account deleted").
 
 | Error | Status | When |
 | --- | --- | --- |
 | `unauthenticated` | 401 | `/me/password`: "current password is incorrect" |
-| `forbidden` | 403 | The caller is not an admin (admin routes); a read-only token; a cookie request without `X-Drive-Request` |
-| `not_found` | 404 | `/me/password` for a non-person; `…/password` with an unknown or malformed id |
+| `forbidden` | 403 | The caller is not an admin (admin routes); a read-only token; a cookie request without `X-Drive-Request`; `/me/password` with a token that is not a full sign-in |
+| `not_found` | 404 | `/me/password` for a non-person; `…/password`, `…/disabled` and `DELETE` with an unknown id; `…/password` with a malformed id |
+| `name_conflict` | 409 | `DELETE`: the account still has records on the drive |
 | `invalid` | 422 | A password under 8 or over 1024 characters; bad JSON; `…/disabled` and `DELETE`: a malformed id ("invalid user id") or the caller's own id ("cannot disable / delete your own admin account") |
+| `rate_limited` | 429 | `/auth/login` and `/me/password` past the failed-attempt limit |
 
 ## Passkeys
 
-WebAuthn passkeys (Touch ID, security keys) as a second way to sign in. The
-tables are created only on SQLite and libSQL drives; on PostgreSQL these
-routes answer 500 `internal`. The relying-party id is the request's `Host`
-without its port (`localhost` for an empty host or `127.0.0.1`). Challenges are
-single-use and live 5 minutes. Timestamps in a Passkey are Unix seconds,
-not RFC 3339.
+WebAuthn passkeys (Touch ID, security keys) as a second way to sign in, on
+PostgreSQL and SQLite/libSQL drives alike. The relying-party id is the host
+of the drive's configured public URL (`DRIVE_PUBLIC_URL`), never the
+request's `Host`; a ceremony must run on the drive's public origin, or on
+the configured web front end's (`DRIVE_WEB_URL`) when that is the
+relying-party id or one of its subdomains. Challenges are single-use and live
+5 minutes. Timestamps in a Passkey are Unix seconds, not RFC 3339.
 
 Management routes (`/api/v1` group; read-only tokens may list only):
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/v1/auth/passkeys` | | `{items: Passkey[]}`, the caller's own, newest first (not paged) |
-| POST | `/api/v1/auth/passkeys/register/begin` | none | 200: creation options `{challenge, rp: {id, name}, user: {id, name, displayName}, pubKeyCredParams, timeout, authenticatorSelection}` for the caller |
-| POST | `/api/v1/auth/passkeys/register/finish` | `{label?, cred_id_b64, client_data_b64, pubkey_alg?, pubkey_spki_b64}` | 201 Passkey |
+| POST | `/api/v1/auth/passkeys/register/begin` | none | 200: creation options `{challenge, rp: {id, name}, user: {id, name, displayName}, pubKeyCredParams, timeout, attestation: "none", authenticatorSelection}` for the caller |
+| POST | `/api/v1/auth/passkeys/register/finish` | `{label?, cred_id_b64?, client_data_b64, attestation_object_b64}` | 201 Passkey |
 | DELETE | `/api/v1/auth/passkeys/{id}` | | 204. Deletes only a passkey of the caller's; any other id also answers 204 and changes nothing |
+
+Registering needs a full sign-in: a session cookie, or a sign-in token that is
+not read-only or limited to a folder. A personal API token or the drive app's
+token gets 403 `forbidden`.
 
 Sign-in routes (no account; rate-limited per IP):
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | POST | `/api/v1/auth/passkeys/login/begin` | none (ignored) | 200 `{challenge, rpId, timeout, userVerification: "preferred"}`; no `allowCredentials`, so the authenticator offers a discoverable credential |
-| POST | `/api/v1/auth/passkeys/login/finish` | `{cred_id_b64, client_data_b64, auth_data_b64, signature_b64}` | 200 `{user: User, token, server}` and the `drive_session` cookie |
+| POST | `/api/v1/auth/passkeys/login/finish` | `{cred_id_b64, client_data_b64, auth_data_b64, signature_b64}` | 200 `{user: User, token, token_expires_at, server}` and the `drive_session` cookie |
 
 ```jsonc
 // Passkey
@@ -1009,46 +1034,62 @@ Sign-in routes (no account; rate-limited per IP):
   "pubkey_alg": -7, "sign_count": 4, "created_at": 1764400000, "last_used_at": 1764403600 }
 ```
 
-All binary fields are base64url without padding. `register/begin` uses
-ES256 (-7) and Ed25519 (-8); `pubkey_alg` defaults to -7 and `label` to
-"Passkey (<month day>)".
+All binary fields are base64url without padding. `register/begin` offers
+ES256 (-7) and Ed25519 (-8); `label` defaults to "Passkey (<month day>)".
 
-**Registration** checks that `client_data_b64` decodes to type `webauthn.create`
-whose `challenge` is an unexpired registration challenge issued to the caller,
-and that `pubkey_spki_b64` is a parseable SPKI public key. There is no
-attestation: the public key is the one the client sends (from
-`getPublicKey()`), and the client data's `origin` is not checked.
+**Registration** (`client_data_b64` is the credential's
+`response.clientDataJSON`, `attestation_object_b64` its
+`response.attestationObject`) checks: client data of type `webauthn.create`,
+not cross-origin, from an allowed origin, carrying an unexpired registration
+challenge issued to the caller (consumed on lookup, whatever happens next);
+then in the attestation's authenticator data the `rpIdHash`, the
+user-present flag and an attested credential. The credential id and public
+key (ES256 on P-256, or Ed25519) are read from there; `cred_id_b64`, when
+sent, must match. The attestation statement is not verified ("none"
+attestation): the drive trusts the key the authenticator reports, not who
+made it. The older `pubkey_alg` and `pubkey_spki_b64` fields are ignored.
 
-**Sign-in** checks, in order: client data of type `webauthn.get` carrying an
-unexpired sign-in challenge (consumed on lookup, whatever happens next); a
-registered `cred_id_b64`; then the signature over
-`authenticatorData || SHA-256(clientDataJSON)` with the stored key (ECDSA with
-SHA-256, or Ed25519), and the signature counter (refused when both old and new
-counts are non-zero and the new one isn't higher). It does not check the
-client data's `origin`, the `rpIdHash` in the authenticator data, or the
-user-present and user-verified flags, and it does not look at the drive's
-auth mode or whether the account is disabled.
+**Sign-in** checks, in order: client data of type `webauthn.get`, not
+cross-origin, from an allowed origin, carrying an unexpired sign-in challenge
+(consumed on lookup, whatever happens next); the `rpIdHash` and user-present
+flag in `auth_data_b64`; a registered `cred_id_b64`; the signature over
+`authenticatorData || SHA-256(clientDataJSON)` with the stored key; and the
+signature counter, which must go up unless the authenticator keeps none
+(zero both times). Then the account: a disabled one is 403 `forbidden` ("this
+account has been disabled").
 
-On success the drive creates a session (the cookie is set when that works;
-the response is the same either way) and a new API token for the account,
-named "Passkey login", not read-only, kind `federated`, with no expiry: every
-passkey sign-in adds one. `server` is the drive's signed server document (or
-null). A disabled account still gets a 200, but its session and token are
-refused until it is enabled.
+On success the drive does what a password sign-in does: a session (the
+cookie) and a bearer token for clients that can't use the cookie, both with
+the session lifetime. The token is named "Passkey sign-in", kind `session`,
+full access, and expires at `token_expires_at`. `server` is the drive's
+signed server document (or null).
 
 | Error | Status | When |
 | --- | --- | --- |
-| `unauthenticated` | 401 | Sign-in: unknown or expired challenge, unregistered credential, invalid signature, counter rollback |
-| `forbidden` | 403 | Register finish: unknown or expired challenge, or one issued to someone else |
-| `invalid` | 422 | Bad JSON or base64url; wrong client-data type; authenticator data under 37 bytes; empty signature; an SPKI under 32 bytes or not a public key |
+| `unauthenticated` | 401 | Sign-in: unknown or expired challenge, unregistered credential or invalid signature ("passkey sign-in failed"), counter not higher |
+| `forbidden` | 403 | A ceremony from another origin or embedded cross-origin; another site's `rpIdHash`; no user presence; register: unknown or expired challenge, one issued to someone else, or a token that is not a full sign-in; sign-in: a disabled account |
+| `name_conflict` | 409 | Register: the credential is already registered |
+| `invalid` | 422 | Bad JSON or base64url; wrong client-data type; malformed authenticator data or attestation object; no attestation object; a key that is not ES256 or Ed25519; `cred_id_b64` not the attested one |
 | `rate_limited` | 429 | Sign-in routes |
-| `internal` | 500 | A stored key that is neither ECDSA nor Ed25519; a `cred_id_b64` registered twice (unique column); PostgreSQL drives |
+
+## Desktop mount token
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/v1/mount/token` | `{label?}` | 201 `{token, dav_url, sftp_port, expires_at}` |
+
+The bearer token the desktop app mounts `/dav` with. It needs the mount
+capability (403 `forbidden` otherwise) and is never more than the
+credential that asks for it: from a session cookie it is a full-access token
+of kind `session` that expires after the session lifetime; from a token it
+keeps that token's read-only flag, folder limit and kind (`api` and `mount`
+tokens mint the same kind), and expires no later than it.
 
 ## Desktop sign-in hand-off
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/auth/desktop-handoff` | query `callback` or `popup_origin`, `action?`, `token?` | 200 HTML page (`Cache-Control: no-store`, `frame-ancestors 'none'`) |
+| GET | `/auth/desktop-handoff` | query `callback` or `popup_origin`, `action?`; fragment `#token=` | 200 HTML page (`Cache-Control: no-store`, `frame-ancestors 'none'`) |
 
 No account and no rate limit. The page is how Pock Drive.app (or the hosted
 web client) gets a bearer token for this drive: it runs the sign-in in the
@@ -1066,8 +1107,11 @@ Query parameters:
   info (any path and query), else 400. It can't point off the machine.
 - `action`: `passkey_register`, or anything else (default `passkey_login`) for
   sign-in.
-- `token`: for `passkey_register`, the bearer token the page uses to call
-  `/api/v1/auth/passkeys/register/begin` and `…/register/finish`.
+- `token` (in the URL fragment, `#token=…`): for `passkey_register`, the
+  bearer token the page uses to call `/api/v1/auth/passkeys/register/begin`
+  and `…/register/finish`. The fragment never reaches the server; the page
+  removes it from the address bar. Older clients pass it as a `token` query
+  parameter, which still works.
 
 The page starts the passkey ceremony by itself after about 350 ms
 (sign-in through `/api/v1/auth/passkeys/login/begin` and `…/login/finish`), and
@@ -1080,6 +1124,8 @@ also offers a username and password form that posts to `/auth/login` with
   `action` (`passkey_login` or `password_login`), `token` and `user` (username or
   email).
 
+Either way the token is a sign-in token that expires with the session
+lifetime (see [Local accounts and passwords](#local-accounts-and-passwords)).
 After a registration it hands back `ok`, `action=passkey_register` and the
 new passkey's `id` instead of a token.
 

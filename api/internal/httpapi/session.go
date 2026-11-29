@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/pock-sh/pock-drive/api/internal/auth"
@@ -61,15 +63,34 @@ func (h *Server) localLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, hash, err := h.S.LocalCredentials(r.Context(), ident)
-	if err != nil {
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
+		h.fail(w, r, err)
+		return
+	}
+	// Failures count against the account (or the name as typed, when there
+	// is no such account) and the client's address.
+	acct := signInAccountKey(ident)
+	if u != nil {
+		acct = signInAccountKey(u.ID.String())
+	}
+	addr := signInAddressKey(clientIP(r))
+	if h.signIns.blocked(acct, addr) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(signInWindow.Seconds())))
+		h.fail(w, r, &core.Error{Code: core.ErrRateLimited, Msg: "too many failed sign-in attempts; try again in a few minutes"})
+		return
+	}
+	if u == nil {
 		auth.DummyVerify(in.Password)
+		h.signIns.fail(acct, addr)
 		h.fail(w, r, &core.Error{Code: core.ErrUnauthorized, Msg: "invalid username or password"})
 		return
 	}
 	if !auth.VerifyPassword(in.Password, hash) {
+		h.signIns.fail(acct, addr)
 		h.fail(w, r, &core.Error{Code: core.ErrUnauthorized, Msg: "invalid username or password"})
 		return
 	}
+	h.signIns.succeed(acct)
 	if u.DisabledAt != nil {
 		h.fail(w, r, &core.Error{Code: core.ErrForbidden, Msg: "this account has been disabled"})
 		return
@@ -83,9 +104,12 @@ func (h *Server) localLogin(w http.ResponseWriter, r *http.Request) {
 	h.setSession(w, tok)
 	resp := map[string]any{"user": u}
 	if in.IssueToken {
-		if btok, berr := h.S.IssueLoginBearerToken(r.Context(), u.ID, "Multi-server client"); berr == nil {
-			resp["token"] = btok
+		btok, exp, berr := h.S.IssueSignInToken(r.Context(), u, "Multi-server client", h.Cfg.SessionLifetime)
+		if berr != nil {
+			h.fail(w, r, berr)
+			return
 		}
+		resp["token"], resp["token_expires_at"] = btok, exp.UTC()
 		if doc, derr := h.S.SignedServerDocument(r.Context()); derr == nil {
 			resp["server"] = doc
 		}
@@ -103,12 +127,25 @@ func (h *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	_, hash, err := h.S.LocalCredentials(r.Context(), a.User.Email)
+	// A password is a way to sign in: only someone signed in (not a personal
+	// API token, the drive app's token or a narrowed one) may set it.
+	if err := core.RequireSignInCredential(a); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	hash, err := h.S.PasswordHashOf(r.Context(), a.User.ID)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
+	acct := signInAccountKey(a.User.ID.String())
+	if hash != "" && h.signIns.blocked(acct) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(signInWindow.Seconds())))
+		h.fail(w, r, &core.Error{Code: core.ErrRateLimited, Msg: "too many failed password attempts; try again in a few minutes"})
+		return
+	}
 	if hash != "" && !auth.VerifyPassword(in.CurrentPassword, hash) {
+		h.signIns.fail(acct)
 		h.fail(w, r, &core.Error{Code: core.ErrUnauthorized, Msg: "current password is incorrect"})
 		return
 	}
