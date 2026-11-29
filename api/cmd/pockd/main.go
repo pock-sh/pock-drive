@@ -234,16 +234,24 @@ func main() {
 		}
 		err = cmdUpdate(ctx, profPtr, args)
 	default:
-		// Allow zero-auth local file preview without login
+		// Allow zero-auth local file / directory / multi-image preview without login
 		if cmd == "preview" || cmd == "img" || cmd == "view" {
 			for i := 0; i < len(args); i++ {
 				a := args[i]
-				if a == "--cols" || a == "-w" || a == "--rows" || a == "-H" || a == "--protocol" || a == "--ratio" || a == "--block" || a == "-b" {
+				if a == "--cols" || a == "-w" || a == "--rows" || a == "-H" || a == "--protocol" || a == "--ratio" || a == "--block" || a == "-b" || a == "--grid" || a == "-g" || a == "--id" || a == "--title" {
 					i++
 					continue
 				}
+				if a == "--watch" {
+					if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+						if _, derr := os.Stat(args[i+1]); derr != nil {
+							i++ // duration arg like "1s"
+						}
+					}
+					continue
+				}
 				if !strings.HasPrefix(a, "-") {
-					if st, serr := os.Stat(a); serr == nil && !st.IsDir() {
+					if _, serr := os.Stat(a); serr == nil {
 						err = cmdPreview(ctx, nil, args)
 						goto done
 					}
@@ -368,6 +376,9 @@ func printCommandHelp(cmd string) {
   --blocks            Force truecolor Unicode half-block fallback
   --cols, -w N        Max width in terminal cells (default 56)
   --rows, -H N        Max height in terminal cells (default 24)
+  --grid, -g N        Composite multiple images or a directory into an N-column grid
+  --watch [1s]        Live-watch directory/files in alt-screen (zero-flicker updates)
+  --in-place          Update terminal image in-place (Synchronized Output + Kitty ID)
   --rex               Open/reuse a right-hand Rex split pane (--focus=false)
   --ratio PCT         Rex split width percentage (default 42)
   --block, -b ID      Anchor Rex block ID (defaults to $REX_BLOCK)

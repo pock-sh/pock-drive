@@ -226,8 +226,10 @@ pockd ui /Projects
   - Disable with `POCKD_KITTY_KEYBOARD=0` if needed.
 
 ```bash
-# Render any local file (zero login!) or Drive image/video/PDF thumbnail inline
+# Render any local file (zero login!), multi-image contact-sheet grid, or live-watch folder inline
 pockd preview ./screenshot.png
+pockd preview --grid 3 ./shots/                 # composite N screenshots into a labeled contact sheet
+pockd preview --watch 1s --rex ./shots/         # live flicker-free Kitty wall in a Rex split pane
 pockd preview --rex ./screenshot.png            # open/reuse right-hand Rex Kitty pane (--focus=false)
 pockd preview /Studio/hero.jpg
 pockd preview /Videos/reel.mp4 --cols 64 --rows 28 --kitty

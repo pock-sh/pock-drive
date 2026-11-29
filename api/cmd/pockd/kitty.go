@@ -478,7 +478,13 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 	rexPane := false
 	rexRatio := 42
 	rexAnchor := os.Getenv("REX_BLOCK")
-	var target string
+	gridCols := 0
+	watchMode := false
+	watchInterval := time.Second
+	inPlace := false
+	var imgID uint32
+	var headerOverride string
+	var targets []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--cols", "-w":
@@ -490,6 +496,38 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 			if i+1 < len(args) {
 				i++
 				fmt.Sscanf(args[i], "%d", &maxRows)
+			}
+		case "--grid", "-g":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				if v, err := strconv.Atoi(args[i+1]); err == nil && v > 0 {
+					i++
+					gridCols = v
+				}
+			}
+		case "--watch":
+			watchMode = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				if d, err := time.ParseDuration(args[i+1]); err == nil && d > 0 {
+					i++
+					watchInterval = d
+				}
+			}
+		case "--in-place":
+			inPlace = true
+			if imgID == 0 {
+				imgID = 42
+			}
+		case "--id":
+			if i+1 < len(args) {
+				i++
+				if v, err := strconv.Atoi(args[i]); err == nil && v > 0 {
+					imgID = uint32(v)
+				}
+			}
+		case "--title":
+			if i+1 < len(args) {
+				i++
+				headerOverride = args[i]
 			}
 		case "--rex", "--rex-split":
 			rexPane = true
@@ -524,17 +562,68 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 				}
 			}
 		default:
-			if !strings.HasPrefix(args[i], "-") && target == "" {
-				target = args[i]
+			if !strings.HasPrefix(args[i], "-") {
+				targets = append(targets, args[i])
 			}
 		}
 	}
-	if target == "" {
-		return fmt.Errorf("usage: pockd preview [--rex] [--ratio 42] [--cols N] [--rows N] [--kitty|--blocks] <local-file|path|id>")
+	if len(targets) == 0 {
+		return fmt.Errorf("usage: pockd preview [--grid N] [--watch [1s]] [--rex] [--cols N] [--rows N] [--kitty|--blocks] <file|dir|path|id>...")
 	}
 	if rexPane {
-		return previewInRexSplitPane(ctx, target, rexAnchor, rexRatio, maxCols, maxRows)
+		return previewInRexSplitPane(ctx, targets, rexAnchor, rexRatio, maxCols, maxRows, gridCols, watchMode, watchInterval)
 	}
+	if watchMode {
+		return runWatchGridPreview(ctx, targets, gridCols, proto, maxCols, maxRows, watchInterval)
+	}
+
+	// Multi-file or directory local contact-sheet grid (zero login!)
+	isMultiOrDir := len(targets) > 1
+	if !isMultiOrDir {
+		if st, err := os.Stat(targets[0]); err == nil && st.IsDir() {
+			isMultiOrDir = true
+		}
+	}
+	if isMultiOrDir {
+		paths, err := collectLocalImages(targets)
+		if err != nil {
+			return err
+		}
+		if len(paths) == 0 {
+			return fmt.Errorf("no images found in %s", strings.Join(targets, ", "))
+		}
+		tiles := decodeLocalTiles(paths)
+		if len(tiles) == 0 {
+			return fmt.Errorf("could not decode any images in %s", strings.Join(targets, ", "))
+		}
+		sheet := composeContactSheet(tiles, gridCols)
+		gCols := autoGridCols(len(tiles), gridCols)
+		gRows := (len(tiles) + gCols - 1) / gCols
+		cols, rows := fitCellBox(sheet, maxCols, maxRows)
+		b := sheet.Bounds()
+		if globalJSON {
+			return printJSON(map[string]any{
+				"count":    len(tiles),
+				"grid":     fmt.Sprintf("%dx%d", gCols, gRows),
+				"width":    b.Dx(),
+				"height":   b.Dy(),
+				"cols":     cols,
+				"rows":     rows,
+				"protocol": string(proto),
+			})
+		}
+		hdr := headerOverride
+		if hdr == "" {
+			hdr = fmt.Sprintf("  %s %s  %s  %s",
+				cCyan("⊞"),
+				cBold(fmt.Sprintf("%d views (%dx%d grid)", len(tiles), gCols, gRows)),
+				cDim(fmt.Sprintf("%dx%d", b.Dx(), b.Dy())),
+				cCyan("["+string(proto)+"]"))
+		}
+		return renderComposedPreview(sheet, hdr, proto, maxCols, maxRows, imgID, inPlace)
+	}
+
+	target := targets[0]
 	var img image.Image
 	var displayName string
 	var displayIcon string
@@ -640,19 +729,19 @@ func shellSingleQuote(s string) string {
 }
 
 // previewInRexSplitPane opens or reuses a dedicated right-hand Rex terminal split
-// beside anchorBlock (default $REX_BLOCK) with --focus=false and renders the image
-// via Kitty Graphics inside that pane (so TUI agents like Claude Code keep focus).
-func previewInRexSplitPane(ctx context.Context, target, anchorBlock string, ratio, maxCols, maxRows int) error {
-	st, err := os.Stat(target)
-	if err != nil {
-		return err
-	}
-	if st.IsDir() {
-		return fmt.Errorf("%s is a directory", target)
-	}
-	absPath, err := filepath.Abs(target)
-	if err != nil {
-		absPath = target
+// beside anchorBlock (default $REX_BLOCK) with --focus=false and renders the image(s)
+// or live watch grid via Kitty Graphics inside that pane (so TUI agents keep focus).
+func previewInRexSplitPane(ctx context.Context, targets []string, anchorBlock string, ratio, maxCols, maxRows, gridCols int, watchMode bool, watchInterval time.Duration) error {
+	absTargets := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if _, err := os.Stat(t); err != nil {
+			return err
+		}
+		abs, err := filepath.Abs(t)
+		if err != nil {
+			abs = t
+		}
+		absTargets = append(absTargets, abs)
 	}
 	homeDir, _ := os.UserHomeDir()
 	rexBin := findExecutable("rex",
@@ -731,10 +820,25 @@ func previewInRexSplitPane(ctx context.Context, target, anchorBlock string, rati
 			return ctx.Err()
 		case <-time.After(400 * time.Millisecond):
 		}
+	} else {
+		// Stop any prior --watch process cleanly before sending the next preview
+		_ = exec.CommandContext(ctx, rexBin, "send-key", "-b", previewBlock, "ctrl+c").Run()
+		time.Sleep(100 * time.Millisecond)
 	}
 
-	cmdLine := fmt.Sprintf("clear && %s preview --kitty --cols %d --rows %d %s",
-		shellSingleQuote(pockdBin), maxCols, maxRows, shellSingleQuote(absPath))
+	var cmdParts []string
+	cmdParts = append(cmdParts, "clear &&", shellSingleQuote(pockdBin), "preview", "--kitty",
+		"--cols", strconv.Itoa(maxCols), "--rows", strconv.Itoa(maxRows))
+	if gridCols > 0 {
+		cmdParts = append(cmdParts, "--grid", strconv.Itoa(gridCols))
+	}
+	if watchMode {
+		cmdParts = append(cmdParts, "--watch", watchInterval.String())
+	}
+	for _, p := range absTargets {
+		cmdParts = append(cmdParts, shellSingleQuote(p))
+	}
+	cmdLine := strings.Join(cmdParts, " ")
 	if out, err := exec.CommandContext(ctx, rexBin, "send", "-b", previewBlock, cmdLine).CombinedOutput(); err != nil {
 		return fmt.Errorf("rex send failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
@@ -743,9 +847,13 @@ func previewInRexSplitPane(ctx context.Context, target, anchorBlock string, rati
 	}
 
 	var rexURI string
-	if host, herr := os.Hostname(); herr == nil && host != "" {
-		shortHost := strings.Split(host, ".")[0]
-		rexURI = "pockd://rex/" + shortHost + filepath.ToSlash(absPath)
+	if len(absTargets) == 1 {
+		if st, serr := os.Stat(absTargets[0]); serr == nil && !st.IsDir() {
+			if host, herr := os.Hostname(); herr == nil && host != "" {
+				shortHost := strings.Split(host, ".")[0]
+				rexURI = "pockd://rex/" + shortHost + filepath.ToSlash(absTargets[0])
+			}
+		}
 	}
 
 	if globalJSON {
@@ -753,7 +861,8 @@ func previewInRexSplitPane(ctx context.Context, target, anchorBlock string, rati
 			"ok":     true,
 			"block":  previewBlock,
 			"reused": reused,
-			"path":   absPath,
+			"paths":  absTargets,
+			"watch":  watchMode,
 			"uri":    rexURI,
 		})
 	}

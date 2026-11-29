@@ -150,3 +150,37 @@ func TestParsePockdURIAndLocalPreview(t *testing.T) {
 		t.Fatalf("local cmdPreview failed: %v", err)
 	}
 }
+
+func TestContactSheetGridAndNaturalSort(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"10_screenshot.png", "2_screenshot.png", "0_screenshot.png", "1_screenshot.png"} {
+		img := image.NewRGBA(image.Rect(0, 0, 320, 180))
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	paths, err := collectLocalImages([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 4 || filepath.Base(paths[0]) != "0_screenshot.png" || filepath.Base(paths[3]) != "10_screenshot.png" {
+		t.Fatalf("unexpected natural sort order: %v", paths)
+	}
+	if got := tileLabelFromPath(paths[0]); got != "#0" {
+		t.Fatalf("tileLabelFromPath = %q, want #0", got)
+	}
+	tiles := decodeLocalTiles(paths)
+	sheet := composeContactSheet(tiles, 2)
+	b := sheet.Bounds()
+	if b.Dx() < 400 || b.Dy() < 200 {
+		t.Fatalf("unexpected contact sheet dimensions: %dx%d", b.Dx(), b.Dy())
+	}
+	if err := cmdPreview(context.Background(), nil, []string{"--kitty", "--grid", "2", "--cols", "40", "--rows", "18", dir}); err != nil {
+		t.Fatalf("grid cmdPreview failed: %v", err)
+	}
+}
