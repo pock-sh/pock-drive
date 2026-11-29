@@ -482,6 +482,7 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 	watchMode := false
 	watchInterval := time.Second
 	inPlace := false
+	openNative := false
 	var imgID uint32
 	var headerOverride string
 	var targets []string
@@ -529,6 +530,8 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 				i++
 				headerOverride = args[i]
 			}
+		case "--open", "-o", "--native":
+			openNative = true
 		case "--rex", "--rex-split":
 			rexPane = true
 		case "--ratio":
@@ -568,7 +571,18 @@ func cmdPreview(ctx context.Context, c *Client, args []string) error {
 		}
 	}
 	if len(targets) == 0 {
-		return fmt.Errorf("usage: pockd preview [--grid N] [--watch [1s]] [--rex] [--cols N] [--rows N] [--kitty|--blocks] <file|dir|path|id>...")
+		return fmt.Errorf("usage: pockd preview [--open] [--grid N] [--watch [1s]] [--rex] [--cols N] [--rows N] [--kitty|--blocks] <file|dir|path|id>...")
+	}
+	if openNative {
+		if len(targets) == 1 {
+			if st, err := os.Stat(targets[0]); err == nil && !st.IsDir() {
+				if err := openLocalFile(targets[0], false); err != nil {
+					return err
+				}
+				fmt.Printf("  %s Opened %s in native viewer\n", cGreen("✓"), cBold(targets[0]))
+				return nil
+			}
+		}
 	}
 	if rexPane {
 		return previewInRexSplitPane(ctx, targets, rexAnchor, rexRatio, maxCols, maxRows, gridCols, watchMode, watchInterval)

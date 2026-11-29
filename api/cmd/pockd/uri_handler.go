@@ -53,6 +53,16 @@ func parsePockdURI(raw string) (*pockdURI, error) {
 		res.LANOnly = lanVal == "1" || lanVal == "true" || lanVal == "yes"
 		return res, nil
 
+	case "local":
+		remotePath := "/" + strings.TrimPrefix(u.Path, "/")
+		if remotePath == "/" {
+			return nil, fmt.Errorf("expected pockd://local/<abs-path>, got %q", raw)
+		}
+		res.Kind = "rex"
+		res.Host = "local"
+		res.RemotePath = remotePath
+		return res, nil
+
 	case "rex", "ssh":
 		trimmed := strings.TrimPrefix(u.Path, "/")
 		slash := strings.IndexByte(trimmed, '/')
@@ -143,6 +153,22 @@ func findExecutable(name string, extraPaths ...string) string {
 	return ""
 }
 
+func isLocalHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" || h == "local" || h == "localhost" || h == "127.0.0.1" {
+		return true
+	}
+	if myHost, err := os.Hostname(); err == nil && myHost != "" {
+		myFull := strings.ToLower(strings.TrimSpace(myHost))
+		myShort := strings.Split(myFull, ".")[0]
+		hShort := strings.Split(h, ".")[0]
+		if h == myFull || h == myShort || hShort == myShort {
+			return true
+		}
+	}
+	return false
+}
+
 func openLocalFile(path string, quickLook bool) error {
 	switch runtime.GOOS {
 	case "darwin":
@@ -219,6 +245,13 @@ func cmdOpenURI(ctx context.Context, args []string) error {
 		via = "pockd-p2p"
 
 	case "rex":
+		if isLocalHostname(parsed.Host) {
+			if _, err := os.Stat(parsed.RemotePath); err == nil {
+				localPath = parsed.RemotePath
+				via = "local"
+				break
+			}
+		}
 		destDir := filepath.Join(previewCacheRoot(), "rex-"+sanitizePathSegment(parsed.Host))
 		if err := os.MkdirAll(destDir, 0o755); err != nil {
 			return err
