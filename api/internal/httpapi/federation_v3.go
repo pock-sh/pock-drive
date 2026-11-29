@@ -2,12 +2,13 @@ package httpapi
 
 import (
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
-	"strconv"
 	"net/url"
-	"html"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -148,6 +149,10 @@ func (h *Server) notifyPeerP2PDrop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// peerNotifyLimiter caps the drop notices one peer server may deliver a
+// minute (each becomes an inbox item here).
+var peerNotifyLimiter = newLimiter(30, time.Minute)
+
 func (h *Server) receivePeerP2PNotifyS2S(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
@@ -157,6 +162,11 @@ func (h *Server) receivePeerP2PNotifyS2S(w http.ResponseWriter, r *http.Request)
 	peer, err := h.S.VerifyS2SRequest(r.Context(), r, body)
 	if err != nil {
 		h.fail(w, r, err)
+		return
+	}
+	if !peerNotifyLimiter.allow(peer.ServerID) {
+		w.Header().Set("Retry-After", "60")
+		h.fail(w, r, core.ErrRateLimited)
 		return
 	}
 	var in struct {
@@ -189,7 +199,7 @@ func (h *Server) listFederatedInbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Server) markFederatedInboxRead(w http.ResponseWriter, r *http.Request) {
-	if err := h.S.MarkFederatedInboxRead(r.Context(), chi.URLParam(r, "id")); err != nil {
+	if err := h.S.MarkFederatedInboxRead(r.Context(), ActorFrom(r.Context()), chi.URLParam(r, "id")); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -287,7 +297,9 @@ func (h *Server) desktopAuthHandoff(w http.ResponseWriter, r *http.Request) {
 	srvName := "Pock Drive"
 	srvID := ""
 	if doc != nil {
-		if doc.DisplayName != "" { srvName = doc.DisplayName }
+		if doc.DisplayName != "" {
+			srvName = doc.DisplayName
+		}
 		srvID = doc.ServerID
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

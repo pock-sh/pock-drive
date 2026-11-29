@@ -16,23 +16,22 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-var fedV3SchemaDone atomic.Bool
+var fedV3SchemaDone schemaFlag
 
 func (s *Service) ensureFederationV3Schema(ctx context.Context) error {
-	if fedV3SchemaDone.Load() {
+	if fedV3SchemaDone.Load(s.DB) {
 		return nil
 	}
 	if err := s.ensureFederationV2Schema(ctx); err != nil {
 		return err
 	}
 	if s.DB == nil || !s.DB.IsSQLite() {
-		fedV3SchemaDone.Store(true)
+		fedV3SchemaDone.Store(s.DB)
 		return nil
 	}
 	stmts := []string{
@@ -82,7 +81,7 @@ func (s *Service) ensureFederationV3Schema(ctx context.Context) error {
 			return err
 		}
 	}
-	fedV3SchemaDone.Store(true)
+	fedV3SchemaDone.Store(s.DB)
 	return nil
 }
 
@@ -483,6 +482,14 @@ func (s *Service) NotifyPeerP2PDrop(ctx context.Context, a Actor, peerServerID, 
 	if a.User == nil {
 		return ErrUnauthorized
 	}
+	// The notice hands the code to someone on another server, so it must be
+	// one of the caller's own live sessions.
+	sessionCode = strings.ToUpper(strings.TrimSpace(sessionCode))
+	var owned int
+	if sessionCode == "" || s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM p2p_sessions WHERE UPPER(code) = $1 AND sender_user_id = $2 AND expires_at > $3`,
+		sessionCode, a.User.ID.String(), time.Now().Unix()).Scan(&owned) != nil || owned == 0 {
+		return errP2PNotFound
+	}
 	var peerEndpoint string
 	if err := s.DB.QueryRow(ctx, `SELECT endpoint_url FROM peer_servers WHERE server_id = $1 AND trust_level != 'revoked'`, strings.TrimSpace(peerServerID)).Scan(&peerEndpoint); err != nil {
 		return &Error{Code: ErrNotFound, Msg: "peered server not found or revoked"}
@@ -494,7 +501,7 @@ func (s *Service) NotifyPeerP2PDrop(ctx context.Context, a Actor, peerServerID, 
 	body, _ := json.Marshal(map[string]any{
 		"from_handle":     fromHandle,
 		"target_handle":   strings.TrimSpace(targetHandle),
-		"code":            strings.ToUpper(strings.TrimSpace(sessionCode)),
+		"code":            sessionCode,
 		"file_name":       fileName,
 		"file_size":       fileSize,
 		"source_endpoint": s.serverPublicURL(),
@@ -521,8 +528,15 @@ func (s *Service) NotifyPeerP2PDrop(ctx context.Context, a Actor, peerServerID, 
 
 func (s *Service) ReceivePeerP2PNotify(ctx context.Context, peer *PeerServer, fromHandle, targetHandle, code, fileName string, fileSize int64, sourceEndpoint string) (*FederatedInboxItem, error) {
 	_ = s.ensureFederationV3Schema(ctx)
+	fromHandle, targetHandle, code = strings.TrimSpace(fromHandle), strings.TrimSpace(targetHandle), strings.TrimSpace(code)
+	if len(fromHandle) > 128 || len(targetHandle) > 128 || code == "" || len(code) > 64 || len(fileName) > 1024 || len(sourceEndpoint) > 2048 || fileSize < 0 {
+		return nil, &Error{Code: ErrInvalid, Msg: "notice field out of range"}
+	}
 	if sourceEndpoint == "" {
 		sourceEndpoint = peer.EndpointURL
+	}
+	if u, err := url.Parse(sourceEndpoint); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil, &Error{Code: ErrInvalid, Msg: "source_endpoint must be an http(s) URL"}
 	}
 	id := newID().String()
 	now := time.Now().Unix()
@@ -556,16 +570,34 @@ func (s *Service) ReceivePeerP2PNotify(ctx context.Context, peer *PeerServer, fr
 	}, nil
 }
 
+// inboxFilter is the SQL condition (with its arguments from $1) for the
+// federated inbox items a person may see: those addressed to their username,
+// and those addressed to no one in particular (not for guests).
+func inboxFilter(a Actor) (string, []any) {
+	// The handle a notice names is the one its sender's drive puts in
+	// from_handle: the username, or the name when there is none.
+	handle := strings.TrimSpace(a.User.Username)
+	if handle == "" {
+		handle = strings.TrimSpace(a.User.Name)
+	}
+	handle = strings.ToLower(handle)
+	if a.User.BaseRole == "guest" {
+		return `(target_handle <> '' AND LOWER(target_handle) = $1)`, []any{handle}
+	}
+	return `(target_handle = '' OR LOWER(target_handle) = $1)`, []any{handle}
+}
+
 func (s *Service) ListFederatedInbox(ctx context.Context, a Actor) ([]FederatedInboxItem, error) {
 	_ = s.ensureFederationV3Schema(ctx)
 	if a.User == nil {
 		return nil, ErrUnauthorized
 	}
 	out := []FederatedInboxItem{}
+	cond, args := inboxFilter(a)
 	rows, err := s.DB.Query(ctx, `
 		SELECT id, kind, from_server_id, from_server_name, from_handle, target_handle, title, detail, payload_json, read_at, created_at
-		FROM federated_inbox ORDER BY created_at DESC LIMIT 25
-	`)
+		FROM federated_inbox WHERE `+cond+` ORDER BY created_at DESC LIMIT 25
+	`, args...)
 	if err != nil {
 		return out, err
 	}
@@ -584,10 +616,23 @@ func (s *Service) ListFederatedInbox(ctx context.Context, a Actor) ([]FederatedI
 	return out, nil
 }
 
-func (s *Service) MarkFederatedInboxRead(ctx context.Context, id string) error {
+// MarkFederatedInboxRead marks one of the caller's inbox items read (404
+// for an item they can't see).
+func (s *Service) MarkFederatedInboxRead(ctx context.Context, a Actor, id string) error {
 	_ = s.ensureFederationV3Schema(ctx)
-	_, err := s.DB.Exec(ctx, `UPDATE federated_inbox SET read_at = $1 WHERE id = $2`, time.Now().Unix(), strings.TrimSpace(id))
-	return err
+	if a.User == nil {
+		return ErrUnauthorized
+	}
+	cond, args := inboxFilter(a)
+	args = append(args, time.Now().Unix(), strings.TrimSpace(id))
+	tag, err := s.DB.Exec(ctx, `UPDATE federated_inbox SET read_at = $2 WHERE id = $3 AND `+cond, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return &Error{Code: ErrNotFound, Msg: "inbox item not found"}
+	}
+	return nil
 }
 
 // IssueDesktopMountToken mints a scoped odt_ Bearer token for integrated native Disk Mount (/dav).

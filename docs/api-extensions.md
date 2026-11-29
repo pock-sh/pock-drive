@@ -605,14 +605,19 @@ read-only").
 | DELETE | `/api/v1/peers/{server_id}` | | 200 `{"ok": true}` (admins) |
 | DELETE | `/api/v1/peers/grants/{id}` | | 200 `{"ok": true}` (admins) |
 
-> **Permission:** the overview has no role check: any signed-in person,
-> including a guest or a read-only token, gets the whole of it. The other three
-> need `base_role` `admin` (403 `forbidden` "admin required").
+> **Permission:** the overview is for any signed-in person, but only an
+> admin (`base_role` `admin`) gets the administration parts; see below. The
+> other three need `base_role` `admin` (403 `forbidden` "admin required").
 
-**Overview.** One answer with this server's signed document, the sign-in
-providers, every peer, every folder grant, every mutual backup, up to 12
-unexpired person invites (with their codes and invite URLs) and up to 12
-unexpired P2P sessions:
+**Overview.** For an admin, one answer with this server's signed document,
+the sign-in providers, every peer, every folder grant, every mutual backup,
+up to 12 unexpired person invites (with their codes and invite URLs) and up
+to 12 of the caller's own unexpired P2P sessions. Anyone else gets the same
+shape with `grants`, `backups` and `invites` empty, `peers` holding only
+the peers that are not revoked and only their `server_id`, `sign_pubkey`,
+`display_name`, `endpoint_url` and `trust_level` (the counters are 0),
+and `p2p_sessions` their own. Nobody, admins included, sees another
+person's P2P sessions: a session's code is what lets someone take the file.
 
 ```jsonc
 // FederationOverview
@@ -686,9 +691,11 @@ is `p2p_drop`: someone on a peer has offered a file by P2P code.
 | GET | `/api/v1/federation/inbox` | | 200 `{items: FederatedInboxItem[]}`: the newest 25 |
 | POST | `/api/v1/federation/inbox/{id}/read` | | 200 `{"ok": true}` |
 
-> **Permission:** any signed-in person. The inbox is one list for the whole
-> drive: it is not filtered by `target_handle` or by the caller, and anyone
-> can mark any item read.
+> **Permission:** any signed-in person, who sees only the items addressed to
+> them (`target_handle` equal to their username, or their name when they
+> have none, ignoring case) and the items addressed to no one in particular
+> (empty `target_handle`; not shown to guests). Marking read works only on
+> an item the caller sees (404 `not_found` "inbox item not found" otherwise).
 
 ```jsonc
 // FederatedInboxItem
@@ -700,8 +707,7 @@ is `p2p_drop`: someone on a peer has offered a file by P2P code.
   "read_at": 0, "created_at": 1764400000 }
 ```
 
-`read_at` is 0 until the item is marked read. Marking read sets it to now;
-the route answers 200 even for an id that does not exist.
+`read_at` is 0 until the item is marked read. Marking read sets it to now.
 
 ### Server-to-server P2P notify
 
@@ -709,8 +715,10 @@ the route answers 200 even for an id that does not exist.
 | --- | --- | --- | --- |
 | POST | `/api/v1/federation/p2p-notify` | `{from_handle, target_handle, code, file_name, file_size, source_endpoint?}` | 201 `FederatedInboxItem` |
 
-> **Permission:** no sign-in and no rate limit. The request must be signed by a
-> peered server that is not revoked (`trusted` and `restricted` both pass).
+> **Permission:** no sign-in; rate limited per client address like the other
+> public routes, and to 30 notices a minute per peer (429 `rate_limited`).
+> The request must be signed by a peered server that is not revoked
+> (`trusted` and `restricted` both pass).
 > A peer's drive calls this when one of its people uses notify-peer
 > ([below](#notify-a-person-on-a-peered-server)).
 
@@ -720,27 +728,30 @@ The body is read up to 1 MiB and the request must carry four headers:
 | --- | --- |
 | `X-Pock-Peer-ID` | the sending server's `server_id` |
 | `X-Pock-Peer-TS` | Unix seconds; must be within 120 s of this server's clock |
-| `X-Pock-Peer-Nonce` | a random string |
+| `X-Pock-Peer-Nonce` | a random string, 8 to 128 characters, new for every request |
 | `X-Pock-Peer-Sig` | base64url Ed25519 signature, by the peer's `sign_pubkey`, of `pock-s2s-v1\n<METHOD>\n<request URI>\n<hex SHA-256 of body>\n<ts>\n<nonce>` |
 
-The nonce is signed but not remembered, so a replay within the 120 s window is
-accepted. The item is stored with `kind: "p2p_drop"` and the peer's
-`server_id` and display name; `source_endpoint` defaults to the peer's
-`endpoint_url`. `target_handle` is stored as sent; it is not matched to a
-person.
+The nonce is remembered (per peer, in the database) for as long as the
+timestamp would pass, so a replayed request is refused. This holds for every
+signed server-to-server route (the backup routes too). The item is stored
+with `kind: "p2p_drop"` and the peer's `server_id` and display name;
+`source_endpoint` defaults to the peer's `endpoint_url` and must be an
+http(s) URL. `code` is required (at most 64 characters); handles are at
+most 128 characters and `file_name` 1024. `target_handle` decides who sees
+the item (see the inbox above).
 
 | Status | `error` | When |
 | --- | --- | --- |
 | 401 | `unauthenticated` | "missing peer signature headers" |
-| 403 | `forbidden` | "peer request timestamp expired", "unknown peer server", "peer server revoked", "invalid peer pubkey", "invalid peer signature", "peer request signature verification failed" |
-| 422 | `invalid` | "read body failed", "invalid json" |
+| 403 | `forbidden` | "peer request timestamp expired", "unknown peer server", "peer server revoked", "invalid peer pubkey", "invalid peer signature", "peer request signature verification failed", "invalid peer nonce", "peer request replayed" |
+| 422 | `invalid` | "read body failed", "invalid json", "notice field out of range", "source_endpoint must be an http(s) URL" |
+| 429 | `rate_limited` | too many requests from this address, or more than 30 notices a minute from this peer |
 
 ## Peer-to-peer transfer
 
 Direct file drops between browsers and desktops. The file bytes never pass
 through the drive except on the relay routes, and then only as an opaque
-encrypted stream. Creating a session and joining one by code (including the
-anonymous join routes) are documented with the session routes elsewhere; this
+encrypted stream. Creating a session is documented with the session routes elsewhere; this
 section covers the rest.
 
 ### Sessions and signalling
@@ -748,25 +759,32 @@ section covers the rest.
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/v1/p2p/sessions/{id}` | | 200 `P2PSession` |
-| POST | `/api/v1/p2p/sessions/{id}/signal` | `{answer_sdp?, kem_ciphertext?, ice_candidate?, status?, receiver_cert?}` | 200 `P2PSession` as updated |
+| POST | `/api/v1/p2p/sessions/{id}/signal` | `{answer_sdp?, kem_ciphertext?, ice_candidate?, status?, receiver_cert?, claim_token?}` | 200 `P2PSession` as updated |
+| GET | `/api/v1/p2p/join/{code}` | | 200 `P2PSession` |
+| POST | `/api/v1/p2p/join/{code}/signal` | as the session signal | 200 `P2PSession` as updated |
 
-> **Permission:** any signed-in person (signalling is a write, so not a
-> read-only token). Neither route checks that the caller is the sender or the
-> receiver.
+> **Permission:** the two session routes need a sign-in (signalling is a
+> write, so not a read-only token) and answer only the session's parties:
+> its sender, and the receiver who claimed it while signed in (404
+> `not_found` for anyone else). The two join routes are anonymous and rate
+> limited per client address: the code is the credential, so anyone holding
+> it may read the session and claim it once.
 
-`{id}` is the session id or its code (case-insensitive). 404 `not_found`
-"P2P session not found" when neither matches. Neither route checks
-`expires_at` (30 minutes after creation): an expired session is still
-returned and can still be signalled.
+A session is made by its sender (`POST /api/v1/p2p/sessions`) and lives
+10 minutes. Its `code` is 10 characters from `A-Z` and `2-9` without
+`I` and `O` (50 random bits), matched ignoring case. `{id}` is the
+session id or its code; `{code}` is the code only. 404 `not_found` "P2P
+session not found" when nothing unexpired matches.
 
 ```jsonc
 // P2PSession
-{ "id": "…", "code": "AB3XK9Q", "sender_handle": "ada", "sender_server_id": "…",
+{ "id": "…", "code": "K7QM2XWD9P", "sender_handle": "ada", "sender_server_id": "…",
   "sender_cert": { …DeviceCertificate }, "receiver_handle": "grace", "receiver_cert": { …DeviceCertificate },
   "file_name": "cut.mov", "file_size": 1048576, "kem_ciphertext": "…",
   "offer_sdp": "v=0…", "answer_sdp": "v=0…", "ice_candidates": ["candidate:…"],
-  "status": "waiting" | "answered" | "completed" | "expired",
-  "created_at": 1764400000, "expires_at": 1764401800 }
+  "status": "waiting" | "answered" | "connected" | "completed" | "failed" | "cancelled",
+  "created_at": 1764400000, "expires_at": 1764400600,
+  "claim_token": "…" }   // only in the answer to the claiming signal
 
 // DeviceCertificate
 { "v": 1, "iss": "<server_id>", "user_sub": "…", "handle": "ada", "device_id": "…",
@@ -774,17 +792,29 @@ returned and can still be signalled.
 ```
 
 `sender_cert`, `receiver_handle`, `receiver_cert`, `kem_ciphertext`,
-`offer_sdp` and `answer_sdp` are left out when empty.
+`offer_sdp`, `answer_sdp` and `claim_token` are left out when empty.
+Bodies are capped at 256 KiB; an SDP at 64 KiB, `kem_ciphertext` at 8 KiB,
+an ICE candidate at 4 KiB and a session at 64 candidates (422 `invalid`).
 
-**Signal.** Each field that is sent and not empty changes the session:
+**Signal.** Who may send what:
 
-- `answer_sdp` replaces the answer, sets `status` to `answered` and sets
-  `receiver_handle` to the caller's username (or name).
-- `kem_ciphertext` and `receiver_cert` replace the stored values. The
-  certificate is stored as sent; this route does not verify its signature.
-- `ice_candidate` is appended to `ice_candidates`.
-- `status` is applied last and stored as sent, so it overrides `answered`.
-  It is not checked against the four values above.
+- **Claim.** While nobody has claimed the session, a signal with
+  `answer_sdp` claims it: it stores the answer, `kem_ciphertext` and
+  `receiver_cert` (as sent; the certificate's signature is not verified
+  here), sets `status` to `answered`, and, when signed in, records the
+  caller as the receiver (`receiver_handle` is their username, or name).
+  The answer carries a `claim_token`, shown only this once. A signal
+  without `answer_sdp` before the claim is 422 `invalid` (except from the
+  sender). The sender's own account may claim too (sending to another of
+  their devices).
+- **After the claim** only the sender and the claimant may signal: the
+  claimant by the account that claimed, or with `claim_token` in the body.
+  Anyone else gets 409 `name_conflict` "this P2P session has already been
+  joined"; a second `answer_sdp`, `kem_ciphertext` or `receiver_cert`
+  is 409 too.
+- `ice_candidate` is appended to `ice_candidates`; `status` is applied
+  last and must be `answered`, `connected`, `completed`, `failed` or
+  `cancelled` (422 `invalid` otherwise).
 
 422 `invalid` "invalid json" for a malformed body.
 
@@ -801,12 +831,13 @@ a signed request to the peer's server-to-server notify route
 ([above](#server-to-server-p2p-notify)) at its `endpoint_url`, with
 `from_handle` set to the caller's username (or name), `code` trimmed and
 upper-cased, and `source_endpoint` set to this drive's `DRIVE_PUBLIC_URL`
-(`http://127.0.0.1:11446` when that is unset). The code is not checked
-against the caller's sessions.
+(`http://127.0.0.1:11446` when that is unset). The code must be one of the
+caller's own unexpired sessions (404 `not_found` "P2P session not found"
+otherwise), since the notice hands it to someone on the peer.
 
 | Status | `error` | When |
 | --- | --- | --- |
-| 404 | `not_found` | "peered server not found or revoked" |
+| 404 | `not_found` | "P2P session not found", "peered server not found or revoked" |
 | 422 | `invalid` | "invalid json" |
 | 500 | `internal` | the peer could not be reached, or answered other than 2xx |
 
@@ -831,8 +862,10 @@ lasts 5 minutes.
 it may see. Bodies are capped at 24 KiB.
 
 - `device_id` is required, at most 96 characters (422 `invalid`
-  otherwise). A heartbeat with a `device_id` already listed replaces that
-  entry, whoever sent it.
+  otherwise). A listed `device_id` belongs to the person who registered it:
+  their heartbeat refreshes it, anyone else's is 409 `name_conflict` "this
+  device id is registered by someone else". One person may list at most 16
+  devices at once (429 `rate_limited`).
 - `kind` is `desktop` or else `web`. `name` defaults to `Device` and is
   cut to 80 characters; `os` and `browser` to 32. A `kem_pub_b64` over
   4096 characters is dropped.
@@ -840,7 +873,8 @@ it may see. Bodies are capped at 24 KiB.
   of the same person. A same-person device also counts as `same_wifi` when
   either side has a private or loopback address. Sorted same-Wi-Fi first, then
   desktops, then by name.
-- `offers`: the live offers addressed to `device_id`, newest first.
+- `offers`: the live offers addressed to `device_id` and to the caller (an
+  offer is bound to the person whose device it was made for), newest first.
 
 ```jsonc
 // NearbyPeer
@@ -855,13 +889,18 @@ it may see. Bodies are capped at 24 KiB.
 
 **Offer** leaves an offer for a listed device. `to_device_id` and one of
 `code` or `session_id` are required (422 `invalid`). `mode` is `relay`
-or else `webrtc`; `from_name` defaults to `Nearby Device` and `file_name`
-to `file`. 404 `not_found` when the target is not listed; 403
-`forbidden` when it belongs to someone else on another network. The answer is
-the stored offer, with a new `offer_id`.
+or else `webrtc`; `from_name` defaults to `Nearby Device` (cut to 80
+characters) and `file_name` to `file` (cut to 255). `code` and
+`session_id` are at most 128 characters, `from_device_id` 96 and
+`kem_ct_b64` 8192 (422 `invalid`). 404 `not_found` when the target is not
+listed; 403 `forbidden` when it belongs to someone else on another network,
+or when `from_device_id` is a listed device of someone else. One person may
+have at most 32 live offers (429 `rate_limited`). A `relay` offer whose
+`session_id` is one of the caller's relay ids lets the target's owner
+download that relay. The answer is the stored offer, with a new `offer_id`.
 
-**Dismiss** deletes an offer. With `device_id` it deletes only an offer
-addressed to that device; without it, any offer with that `offer_id`. It
+**Dismiss** deletes an offer, if the caller made it or it was made for them.
+With `device_id` it deletes only an offer addressed to that device. It
 answers 200 whether or not anything was deleted.
 
 ### Relay
@@ -872,44 +911,61 @@ downloads it once.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| PUT | `/api/v1/p2p/relay/{id}` | raw bytes, at most 1 GiB | 200 `{id, bytes}` |
+| PUT | `/api/v1/p2p/relay/{id}` | raw bytes, at most 512 MiB | 200 `{id, bytes}` |
 | GET | `/api/v1/p2p/relay/{id}` | | 200 `application/octet-stream`, the bytes as uploaded |
 
 > **Permission:** any signed-in person (uploading is not open to a read-only
-> token). Downloading needs the uploader's own account or the same network as
-> the upload came from (403 `forbidden` otherwise).
+> token). Downloading needs the uploader's own account, or the account of
+> someone the uploader sent a `relay` nearby offer for this id (403
+> `forbidden` otherwise).
 
 - `{id}` is chosen by the sender: 6 to 64 characters of `A-Z a-z 0-9 - _`
-  (422 `invalid` otherwise). Uploading to an `id` already held replaces it,
-  whoever uploaded it.
+  (422 `invalid` otherwise). An `id` belongs to whoever uploaded to it
+  first: they may upload to it again (replacing it), anyone else gets 409
+  `name_conflict` "this relay id is in use" (also while an upload to it is
+  running).
+- One person holds at most 8 relay blobs and 1 GiB at once, and the process
+  8 GiB; an upload that would go over, or over 512 MiB, is 413
+  `quota_exceeded`.
 - The blob is kept in the server's temporary directory and removed when it is
   downloaded, or when a nearby or relay request finds it older than
   10 minutes. Like the nearby directory, relays are per API process.
 - The download is single-use: 404 `not_found` once taken, or for an unknown
   or expired `id`. It sends `Cache-Control: no-store` and
   `X-Content-Type-Options: nosniff`.
-- An upload over 1 GiB fails with 500 `internal`.
+- An upload over the limit is refused as above, and nothing is kept.
 
 ### Public WebSocket relay
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/public/p2p/ws/{room}` | WebSocket upgrade; query `role?` | 101, then frames |
+| GET | `/api/public/p2p/ws/{room}` | WebSocket upgrade; query `role` (`sender` or `receiver`) | 101, then frames |
 
-> **Permission:** anonymous, with no rate limit and no origin check. Knowing
-> the room name is the only credential.
+> **Permission:** anonymous: the CLI's drops (`pockd send` / `pockd receive
+> --relay <this drive>`) need no account, and both ends derive the room from
+> the drop code they share. Rate limited per client address like the other
+> public routes. A request with an `Origin` header must come from this
+> drive's own host or an origin it trusts with credentials (403 otherwise);
+> the CLI sends none.
 
-A blind relay for CLI and web drops: whatever one peer in a room sends (text
-or binary, at most 4 MiB a message) is forwarded unchanged to the other.
-Nothing is stored.
+A blind relay for CLI drops: whatever one peer in a room sends (text or
+binary, at most 1 MiB a message) is forwarded unchanged to the other.
+Nothing is stored. Refusals are plain text, before the upgrade:
 
-- `{room}`: 8 to 128 characters; otherwise 400 `invalid room` (plain text,
-  before the upgrade).
-- A room holds two connections. A third is accepted and closed at once.
+- `{room}`: 8 to 128 characters of `A-Z a-z 0-9 - _`; otherwise 400
+  `invalid room`. `role` other than `sender` or `receiver` is 400.
+- A room is opened by its sender: a receiver for a room with no sender gets
+  404. A room holds one sender and one receiver; another of either is 409.
+- One client address holds at most 8 relay connections (429); the process
+  holds at most 512 rooms and 1024 connections (503).
 - When the second peer joins, the first receives the text frame
   `{"type":"peer_joined"}`. There is no notice when a peer leaves; the room is
   removed when its last connection closes.
-- `role` is accepted but not used.
+- The server pings every 30 s; a connection that sends nothing (not even a
+  pong) for 2 minutes is closed. A peer left alone in a room for 30 minutes,
+  every connection of a room older than 6 hours, and a room that has carried
+  16 GiB are closed.
+- A message over 1 MiB closes the connection that sent it.
 
 ## Vault folders
 

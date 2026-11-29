@@ -45,7 +45,7 @@ Pock Drive's **Transfers → Post-Quantum P2P Drop** streams files directly betw
    - Each browser client generates a fresh `pock_core::identity::Identity` (Ed25519 signing key + **X-Wing** hybrid post-quantum ML-KEM-768/X25519 KEM keypair) in Rust WASM.
    - `POST /api/v1/federation/device-cert` signs a `DeviceCertificate` binding the user's Drive handle + Server ID to their device's Ed25519 & X-Wing public keys.
 2. **WebRTC Offer & 7-Character Drop Code**:
-   - Sender opens `RTCDataChannel("pock-pq-p2p", { ordered: true })`, creates an SDP offer, and registers a 30-minute session (`POST /api/v1/p2p/sessions`) receiving a short shareable code (e.g., `PQ7X9KM`).
+   - Sender opens `RTCDataChannel("pock-pq-p2p", { ordered: true })`, creates an SDP offer, and registers a 10-minute session (`POST /api/v1/p2p/sessions`) receiving a 10-character shareable code (e.g., `K7QM2XWD9P`). The first receiver to answer claims the session; nobody else can answer or signal it after that.
 3. **X-Wing Post-Quantum Key Exchange (in Rust WASM)**:
    - Receiver fetches the offer + sender's X-Wing public key (`GET /api/v1/p2p/join/{code}`), calls `pock_pq_initiate(sender_kem_pub, session_id)` in WASM (`ML-KEM-768 + X25519` encapsulation + HKDF-SHA256 key derivation), and posts `{ answer_sdp, kem_ciphertext }` to `POST /api/v1/p2p/join/{code}/signal`.
    - Sender calls `pock_pq_accept(kem_sec, kem_ciphertext, session_id)` in WASM to derive the identical 32-byte `AeadKey`.

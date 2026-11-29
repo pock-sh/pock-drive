@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -21,12 +22,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
+
+	"github.com/pock-sh/pock-drive/api/internal/db"
 )
 
 // ---- Byte-for-Byte Go Twin of pock-sh/pock-crypto-core (`src/federation.rs` + `src/p2p.rs`) ----
@@ -245,11 +247,11 @@ type MailProviderConfig struct {
 }
 
 type AuthProvidersOut struct {
-	Providers []string           `json:"providers"` // local | oidc | federation | passkey
-	Local     bool               `json:"local"`
-	OIDC      bool               `json:"oidc"`
-	Federation bool              `json:"federation"`
-	Mail      MailProviderConfig `json:"mail"`
+	Providers  []string           `json:"providers"` // local | oidc | federation | passkey
+	Local      bool               `json:"local"`
+	OIDC       bool               `json:"oidc"`
+	Federation bool               `json:"federation"`
+	Mail       MailProviderConfig `json:"mail"`
 }
 
 type UserInviteOut struct {
@@ -262,16 +264,16 @@ type UserInviteOut struct {
 }
 
 type PeerServer struct {
-	ServerID      string `json:"server_id"`
-	SignPubKey    string `json:"sign_pubkey"`
-	DisplayName   string `json:"display_name"`
-	EndpointURL   string `json:"endpoint_url"`
-	TrustLevel    string `json:"trust_level"` // trusted | restricted | revoked
-	QuotaBytes    int64  `json:"quota_bytes"`
-	UsedBytes     int64  `json:"used_bytes"`
-	LastSeenAt    int64  `json:"last_seen_at"`
-	CreatedAt     int64  `json:"created_at"`
-	GrantsCount   int    `json:"grants_count"`
+	ServerID    string `json:"server_id"`
+	SignPubKey  string `json:"sign_pubkey"`
+	DisplayName string `json:"display_name"`
+	EndpointURL string `json:"endpoint_url"`
+	TrustLevel  string `json:"trust_level"` // trusted | restricted | revoked
+	QuotaBytes  int64  `json:"quota_bytes"`
+	UsedBytes   int64  `json:"used_bytes"`
+	LastSeenAt  int64  `json:"last_seen_at"`
+	CreatedAt   int64  `json:"created_at"`
+	GrantsCount int    `json:"grants_count"`
 }
 
 type PeerInviteOut struct {
@@ -281,34 +283,34 @@ type PeerInviteOut struct {
 }
 
 type PeerFolderGrant struct {
-	ID            string `json:"id"`
-	PeerServerID  string `json:"peer_server_id"`
-	PeerName      string `json:"peer_name,omitempty"`
-	ScopeType     string `json:"scope_type"` // peer_server | federated_user
-	PrincipalSub  string `json:"principal_sub,omitempty"`
-	Mount         string `json:"mount"`
-	RelPath       string `json:"rel_path"`
-	FolderID      string `json:"folder_id"`
-	FolderLabel   string `json:"folder_label"`
-	Role          string `json:"role"` // viewer | contributor | backup_target
-	QuotaBytes    int64  `json:"quota_bytes"`
-	CreatedAt     int64  `json:"created_at"`
+	ID           string `json:"id"`
+	PeerServerID string `json:"peer_server_id"`
+	PeerName     string `json:"peer_name,omitempty"`
+	ScopeType    string `json:"scope_type"` // peer_server | federated_user
+	PrincipalSub string `json:"principal_sub,omitempty"`
+	Mount        string `json:"mount"`
+	RelPath      string `json:"rel_path"`
+	FolderID     string `json:"folder_id"`
+	FolderLabel  string `json:"folder_label"`
+	Role         string `json:"role"` // viewer | contributor | backup_target
+	QuotaBytes   int64  `json:"quota_bytes"`
+	CreatedAt    int64  `json:"created_at"`
 }
 
 type MutualBackupJob struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	SourceMount    string `json:"source_mount"`
-	SourceRel      string `json:"source_rel"`
-	SourceFolderID string `json:"source_folder_id"`
-	PeerServerID   string `json:"peer_server_id"`
-	PeerName       string `json:"peer_name,omitempty"`
-	TargetSubdir   string `json:"target_subdir"`
-	Encrypted      bool   `json:"encrypted"`
-	Status         string `json:"status"` // idle | running | done | failed
-	LastRunAt      int64  `json:"last_run_at"`
-	FilesSynced    int    `json:"files_synced"`
-	BytesSynced    int64  `json:"bytes_synced"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	SourceMount          string `json:"source_mount"`
+	SourceRel            string `json:"source_rel"`
+	SourceFolderID       string `json:"source_folder_id"`
+	PeerServerID         string `json:"peer_server_id"`
+	PeerName             string `json:"peer_name,omitempty"`
+	TargetSubdir         string `json:"target_subdir"`
+	Encrypted            bool   `json:"encrypted"`
+	Status               string `json:"status"` // idle | running | done | failed
+	LastRunAt            int64  `json:"last_run_at"`
+	FilesSynced          int    `json:"files_synced"`
+	BytesSynced          int64  `json:"bytes_synced"`
 	LastMessage          string `json:"last_message,omitempty"`
 	ScheduleIntervalMins int    `json:"schedule_interval_mins"`
 }
@@ -327,43 +329,61 @@ type P2PTransferSession struct {
 	OfferSDP       string             `json:"offer_sdp,omitempty"`
 	AnswerSDP      string             `json:"answer_sdp,omitempty"`
 	IceCandidates  []string           `json:"ice_candidates"`
-	Status         string             `json:"status"` // waiting | answered | completed | expired
+	Status         string             `json:"status"` // waiting | answered | connected | completed | failed | cancelled
 	CreatedAt      int64              `json:"created_at"`
 	ExpiresAt      int64              `json:"expires_at"`
+	// ClaimToken is set only in the answer to the signal that claimed the
+	// session: the receiver's credential for later signals.
+	ClaimToken string `json:"claim_token,omitempty"`
+
+	senderUserID   string
+	receiverUserID string
+	claimHash      string
 }
 
 type FederationOverviewOut struct {
-	Server       ServerDocument       `json:"server"`
-	Auth         AuthProvidersOut     `json:"auth"`
-	Peers        []PeerServer         `json:"peers"`
-	Grants       []PeerFolderGrant    `json:"grants"`
-	Backups      []MutualBackupJob    `json:"backups"`
-	Invites      []UserInviteOut      `json:"invites"`
-	P2PSessions  []P2PTransferSession `json:"p2p_sessions"`
+	Server      ServerDocument       `json:"server"`
+	Auth        AuthProvidersOut     `json:"auth"`
+	Peers       []PeerServer         `json:"peers"`
+	Grants      []PeerFolderGrant    `json:"grants"`
+	Backups     []MutualBackupJob    `json:"backups"`
+	Invites     []UserInviteOut      `json:"invites"`
+	P2PSessions []P2PTransferSession `json:"p2p_sessions"`
 }
 
 // ---- SQLite Schema ----
 
-var fedSchemaReady atomic.Bool
+// schemaFlag records, per database, that a group of federation tables is in
+// place. It is kept per pool rather than per process: one process can hold
+// several databases (the tests do), and one being ready says nothing about
+// another.
+type schemaFlag struct{ m sync.Map }
+
+func (f *schemaFlag) Load(p *db.Pool) bool { _, ok := f.m.Load(p); return ok }
+func (f *schemaFlag) Store(p *db.Pool)     { f.m.Store(p, true) }
+
+var fedSchemaReady schemaFlag
 
 var fedSchemaMu sync.Mutex
 
 func (s *Service) ensureFederationSchema(ctx context.Context) error {
-	if fedSchemaReady.Load() {
+	if fedSchemaReady.Load(s.DB) {
 		return nil
 	}
 	if s.DB == nil || !s.DB.IsSQLite() {
 		return nil
 	}
-	// Fast read-only check: if all 8 tables already exist, never acquire a SQLite write lock!
-	var cnt int
-	if s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('federation_settings','peer_servers','peer_invites','federation_nonces','peer_folder_grants','mutual_backups','auth_invites','p2p_sessions')`).Scan(&cnt) == nil && cnt >= 8 {
-		fedSchemaReady.Store(true)
+	// Fast read-only check: if every table (and the newest p2p_sessions
+	// columns) already exists, never acquire a SQLite write lock.
+	var cnt, cols int
+	if s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('federation_settings','peer_servers','peer_invites','federation_nonces','federation_s2s_nonces','peer_folder_grants','mutual_backups','auth_invites','p2p_sessions')`).Scan(&cnt) == nil && cnt >= 9 &&
+		s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM pragma_table_info('p2p_sessions') WHERE name IN ('sender_user_id','receiver_user_id','claim_hash')`).Scan(&cols) == nil && cols >= 3 {
+		fedSchemaReady.Store(s.DB)
 		return nil
 	}
 	fedSchemaMu.Lock()
 	defer fedSchemaMu.Unlock()
-	if fedSchemaReady.Load() {
+	if fedSchemaReady.Load(s.DB) {
 		return nil
 	}
 	stmts := []string{
@@ -393,6 +413,15 @@ func (s *Service) ensureFederationSchema(ctx context.Context) error {
 			nonce TEXT PRIMARY KEY,
 			expires_at INTEGER NOT NULL
 		)`,
+		// Nonces of signed server-to-server requests, kept for the signature's
+		// validity window so a captured request can't be replayed.
+		`CREATE TABLE IF NOT EXISTS federation_s2s_nonces (
+			peer_id TEXT NOT NULL,
+			nonce TEXT NOT NULL,
+			expires_at INTEGER NOT NULL,
+			PRIMARY KEY (peer_id, nonce)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_s2s_nonces_exp ON federation_s2s_nonces(expires_at)`,
 		`CREATE TABLE IF NOT EXISTS peer_folder_grants (
 			id TEXT PRIMARY KEY,
 			peer_server_id TEXT NOT NULL,
@@ -444,7 +473,10 @@ func (s *Service) ensureFederationSchema(ctx context.Context) error {
 			ice_json TEXT NOT NULL DEFAULT '[]',
 			status TEXT NOT NULL DEFAULT 'waiting',
 			created_at INTEGER NOT NULL,
-			expires_at INTEGER NOT NULL
+			expires_at INTEGER NOT NULL,
+			sender_user_id TEXT NOT NULL DEFAULT '',
+			receiver_user_id TEXT NOT NULL DEFAULT '',
+			claim_hash TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_p2p_code ON p2p_sessions(code)`,
 	}
@@ -453,7 +485,20 @@ func (s *Service) ensureFederationSchema(ctx context.Context) error {
 			return err
 		}
 	}
-	fedSchemaReady.Store(true)
+	// Columns added after the table first shipped: who sent the session, who
+	// claimed it, and the hash of the receiver's claim token.
+	for _, col := range []string{"sender_user_id", "receiver_user_id", "claim_hash"} {
+		var n int
+		if err := s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM pragma_table_info('p2p_sessions') WHERE name = $1`, col).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := s.DB.Exec(ctx, `ALTER TABLE p2p_sessions ADD COLUMN `+col+` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	fedSchemaReady.Store(s.DB)
 	return nil
 }
 
@@ -1117,7 +1162,7 @@ func (s *Service) VerifyS2SRequest(ctx context.Context, r *http.Request, body []
 		return nil, &Error{Code: ErrUnauthorized, Msg: "missing peer signature headers"}
 	}
 	ts, err := strconv.ParseInt(tsStr, 10, 64)
-	if err != nil || abs64(time.Now().Unix()-ts) > 120 {
+	if err != nil || abs64(time.Now().Unix()-ts) > s2sWindow {
 		return nil, &Error{Code: ErrForbidden, Msg: "peer request timestamp expired"}
 	}
 	var p PeerServer
@@ -1142,7 +1187,35 @@ func (s *Service) VerifyS2SRequest(ctx context.Context, r *http.Request, body []
 	if !ed25519.Verify(ed25519.PublicKey(pubRaw), msg, sig) {
 		return nil, &Error{Code: ErrForbidden, Msg: "peer request signature verification failed"}
 	}
+	if err := s.consumeS2SNonce(ctx, p.ServerID, nonce, ts); err != nil {
+		return nil, err
+	}
 	return &p, nil
+}
+
+// s2sWindow is how far, in seconds, a signed request's timestamp may be
+// from this server's clock.
+const s2sWindow = 120
+
+// consumeS2SNonce records a signed request's nonce for as long as its
+// signature could be accepted, and refuses one already seen from that peer:
+// a captured request can't be replayed. It is checked only after the
+// signature, so only a peer can fill the table, and it fails closed.
+func (s *Service) consumeS2SNonce(ctx context.Context, peerID, nonce string, ts int64) error {
+	if len(nonce) < 8 || len(nonce) > 128 {
+		return &Error{Code: ErrForbidden, Msg: "invalid peer nonce"}
+	}
+	now := time.Now().Unix()
+	_, _ = s.DB.Exec(ctx, `DELETE FROM federation_s2s_nonces WHERE expires_at < $1`, now)
+	tag, err := s.DB.Exec(ctx, `INSERT INTO federation_s2s_nonces (peer_id, nonce, expires_at) VALUES ($1, $2, $3) ON CONFLICT (peer_id, nonce) DO NOTHING`,
+		peerID, nonce, ts+s2sWindow+1)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return &Error{Code: ErrForbidden, Msg: "peer request replayed"}
+	}
+	return nil
 }
 
 func abs64(x int64) int64 {
@@ -1317,10 +1390,50 @@ func (s *Service) ReceivePeerBackupBlob(ctx context.Context, peer *PeerServer, r
 
 // ---- Phase 3B: Authenticated Post-Quantum P2P Transfer Signaling ----
 
+// P2P sessions are joined by code: the sender's client shows or sends the
+// code (a nearby offer, a federated inbox notice, or by hand) and whoever
+// holds it may join, including a person on another server who has no
+// account here. The code is therefore the credential, so it is long enough
+// not to be guessed (50 bits), lives for p2pSessionTTL, is looked up only
+// through rate-limited routes, and can be claimed once: the first answer
+// binds the session to that receiver, who gets a claim token for any later
+// signal. The sender is bound by account.
+const (
+	p2pSessionTTL     = 10 * 60 // seconds
+	p2pCodeAlphabet   = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	p2pCodeLen        = 10
+	p2pMaxSDP         = 64 << 10
+	p2pMaxKem         = 8 << 10
+	p2pMaxICE         = 4 << 10
+	p2pMaxICECount    = 64
+	p2pMaxFileNameLen = 1024
+)
+
+// p2pStatuses are the statuses a party may set by signalling.
+var p2pStatuses = map[string]bool{"answered": true, "connected": true, "completed": true, "failed": true, "cancelled": true}
+
+func newP2PCode() string {
+	b := make([]byte, p2pCodeLen)
+	_, _ = io.ReadFull(rand.Reader, b)
+	for i := range b {
+		b[i] = p2pCodeAlphabet[int(b[i])%len(p2pCodeAlphabet)] // 256 is a multiple of 32: unbiased
+	}
+	return string(b)
+}
+
+func p2pClaimHash(token string) string {
+	sum := sha256.Sum256([]byte("pock-p2p-claim-v1:" + token))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Service) CreateP2PSession(ctx context.Context, a Actor, fileName string, fileSize int64, senderCert *DeviceCertificate, offerSDP string) (*P2PTransferSession, error) {
 	_ = s.ensureFederationSchema(ctx)
 	if a.User == nil {
 		return nil, ErrUnauthorized
+	}
+	fileName = strings.TrimSpace(fileName)
+	if len(fileName) > p2pMaxFileNameLen || len(offerSDP) > p2pMaxSDP || fileSize < 0 {
+		return nil, &Error{Code: ErrInvalid, Msg: "file_name, file_size or offer_sdp out of range"}
 	}
 	_, _, myID, err := s.ServerKeypair()
 	if err != nil {
@@ -1331,9 +1444,9 @@ func (s *Service) CreateP2PSession(ctx context.Context, a Actor, fileName string
 		handle = a.User.Name
 	}
 	id := newID().String()
-	code := strings.ToUpper(fedRandomToken(5))
+	code := newP2PCode()
 	now := time.Now().Unix()
-	exp := now + 1800
+	exp := now + p2pSessionTTL
 	certJSON := ""
 	if senderCert != nil {
 		if b, err := json.Marshal(senderCert); err == nil {
@@ -1341,9 +1454,9 @@ func (s *Service) CreateP2PSession(ctx context.Context, a Actor, fileName string
 		}
 	}
 	_, err = s.DB.Exec(ctx, `
-		INSERT INTO p2p_sessions (id, code, sender_handle, sender_server_id, sender_cert_json, file_name, file_size, offer_sdp, status, created_at, expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'waiting',$9,$10)
-	`, id, code, handle, myID, certJSON, strings.TrimSpace(fileName), fileSize, offerSDP, now, exp)
+		INSERT INTO p2p_sessions (id, code, sender_handle, sender_server_id, sender_cert_json, file_name, file_size, offer_sdp, status, created_at, expires_at, sender_user_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'waiting',$9,$10,$11)
+	`, id, code, handle, myID, certJSON, fileName, fileSize, offerSDP, now, exp, a.User.ID.String())
 	if err != nil {
 		return nil, err
 	}
@@ -1353,7 +1466,7 @@ func (s *Service) CreateP2PSession(ctx context.Context, a Actor, fileName string
 		SenderHandle:   handle,
 		SenderServerID: myID,
 		SenderCert:     senderCert,
-		FileName:       strings.TrimSpace(fileName),
+		FileName:       fileName,
 		FileSize:       fileSize,
 		OfferSDP:       offerSDP,
 		IceCandidates:  []string{},
@@ -1363,84 +1476,34 @@ func (s *Service) CreateP2PSession(ctx context.Context, a Actor, fileName string
 	}, nil
 }
 
-func (s *Service) SignalP2PSession(ctx context.Context, a Actor, idOrCode, answerSDP, kemCiphertext, iceCandidate, status string, receiverCert *DeviceCertificate) (*P2PTransferSession, error) {
+var errP2PNotFound = &Error{Code: ErrNotFound, Msg: "P2P session not found"}
+
+// loadP2PSession reads an unexpired session by its code or, when byID is
+// set, also by its id.
+func (s *Service) loadP2PSession(ctx context.Context, idOrCode string, byID bool) (*P2PTransferSession, error) {
 	_ = s.ensureFederationSchema(ctx)
+	key := strings.TrimSpace(idOrCode)
+	if key == "" || len(key) > 64 {
+		return nil, errP2PNotFound
+	}
+	where := `UPPER(code) = UPPER($1)`
+	if byID {
+		where = `(id = $1 OR UPPER(code) = UPPER($1))`
+	}
 	var sess P2PTransferSession
 	var scJSON, rcJSON, iceJSON string
 	if err := s.DB.QueryRow(ctx, `
 		SELECT id, code, sender_handle, sender_server_id, sender_cert_json, receiver_handle, receiver_cert_json,
-		       file_name, file_size, kem_ciphertext, offer_sdp, answer_sdp, ice_json, status, created_at, expires_at
-		FROM p2p_sessions WHERE id = $1 OR UPPER(code) = UPPER($1)
-	`, strings.TrimSpace(idOrCode)).Scan(
+		       file_name, file_size, kem_ciphertext, offer_sdp, answer_sdp, ice_json, status, created_at, expires_at,
+		       sender_user_id, receiver_user_id, claim_hash
+		FROM p2p_sessions WHERE `+where+` AND expires_at > $2
+	`, key, time.Now().Unix()).Scan(
 		&sess.ID, &sess.Code, &sess.SenderHandle, &sess.SenderServerID, &scJSON, &sess.ReceiverHandle, &rcJSON,
 		&sess.FileName, &sess.FileSize, &sess.KemCiphertext, &sess.OfferSDP, &sess.AnswerSDP, &iceJSON,
 		&sess.Status, &sess.CreatedAt, &sess.ExpiresAt,
+		&sess.senderUserID, &sess.receiverUserID, &sess.claimHash,
 	); err != nil {
-		return nil, &Error{Code: ErrNotFound, Msg: "P2P session not found"}
-	}
-	if scJSON != "" {
-		var c DeviceCertificate
-		if json.Unmarshal([]byte(scJSON), &c) == nil {
-			sess.SenderCert = &c
-		}
-	}
-	if rcJSON != "" {
-		var c DeviceCertificate
-		if json.Unmarshal([]byte(rcJSON), &c) == nil {
-			sess.ReceiverCert = &c
-		}
-	}
-	_ = json.Unmarshal([]byte(iceJSON), &sess.IceCandidates)
-	if sess.IceCandidates == nil {
-		sess.IceCandidates = []string{}
-	}
-
-	if answerSDP != "" {
-		sess.AnswerSDP = answerSDP
-		sess.Status = "answered"
-		if a.User != nil {
-			sess.ReceiverHandle = a.User.Username
-			if sess.ReceiverHandle == "" {
-				sess.ReceiverHandle = a.User.Name
-			}
-		}
-	}
-	if kemCiphertext != "" {
-		sess.KemCiphertext = kemCiphertext
-	}
-	if receiverCert != nil {
-		sess.ReceiverCert = receiverCert
-		if b, err := json.Marshal(receiverCert); err == nil {
-			rcJSON = string(b)
-		}
-	}
-	if iceCandidate != "" {
-		sess.IceCandidates = append(sess.IceCandidates, iceCandidate)
-	}
-	if status != "" {
-		sess.Status = status
-	}
-	iceB, _ := json.Marshal(sess.IceCandidates)
-	_, err := s.DB.Exec(ctx, `
-		UPDATE p2p_sessions SET receiver_handle=$1, receiver_cert_json=$2, kem_ciphertext=$3, answer_sdp=$4, ice_json=$5, status=$6 WHERE id=$7
-	`, sess.ReceiverHandle, rcJSON, sess.KemCiphertext, sess.AnswerSDP, string(iceB), sess.Status, sess.ID)
-	return &sess, err
-}
-
-func (s *Service) GetP2PSession(ctx context.Context, idOrCode string) (*P2PTransferSession, error) {
-	_ = s.ensureFederationSchema(ctx)
-	var sess P2PTransferSession
-	var scJSON, rcJSON, iceJSON string
-	if err := s.DB.QueryRow(ctx, `
-		SELECT id, code, sender_handle, sender_server_id, sender_cert_json, receiver_handle, receiver_cert_json,
-		       file_name, file_size, kem_ciphertext, offer_sdp, answer_sdp, ice_json, status, created_at, expires_at
-		FROM p2p_sessions WHERE id = $1 OR UPPER(code) = UPPER($1)
-	`, strings.TrimSpace(idOrCode)).Scan(
-		&sess.ID, &sess.Code, &sess.SenderHandle, &sess.SenderServerID, &scJSON, &sess.ReceiverHandle, &rcJSON,
-		&sess.FileName, &sess.FileSize, &sess.KemCiphertext, &sess.OfferSDP, &sess.AnswerSDP, &iceJSON,
-		&sess.Status, &sess.CreatedAt, &sess.ExpiresAt,
-	); err != nil {
-		return nil, &Error{Code: ErrNotFound, Msg: "P2P session not found"}
+		return nil, errP2PNotFound
 	}
 	if scJSON != "" {
 		var c DeviceCertificate
@@ -1461,9 +1524,151 @@ func (s *Service) GetP2PSession(ctx context.Context, idOrCode string) (*P2PTrans
 	return &sess, nil
 }
 
+func (sess *P2PTransferSession) isSender(a Actor) bool {
+	return a.User != nil && sess.senderUserID != "" && sess.senderUserID == a.User.ID.String()
+}
+
+func (sess *P2PTransferSession) isClaimedBy(a Actor, claimToken string) bool {
+	if sess.claimHash == "" {
+		return false
+	}
+	if a.User != nil && sess.receiverUserID != "" && sess.receiverUserID == a.User.ID.String() {
+		return true
+	}
+	return claimToken != "" && hmac.Equal([]byte(p2pClaimHash(claimToken)), []byte(sess.claimHash))
+}
+
+// P2PSignalIn is one signalling message for a P2P session.
+type P2PSignalIn struct {
+	AnswerSDP     string
+	KemCiphertext string
+	IceCandidate  string
+	Status        string
+	ReceiverCert  *DeviceCertificate
+	// ClaimToken is the token the claiming signal returned, for the
+	// receiver's later signals when it has no account here.
+	ClaimToken string
+}
+
+// SignalP2PSession applies a signal. The sender (by account) may add ICE
+// candidates and set the status. A session not yet claimed is claimed by
+// the first signal carrying answer_sdp; after that only the sender and that
+// receiver (by account or claim token) may signal, and the answer can't be
+// replaced.
+// byID is false on the anonymous join route, which finds a session by its
+// code only.
+func (s *Service) SignalP2PSession(ctx context.Context, a Actor, idOrCode string, byID bool, in P2PSignalIn) (*P2PTransferSession, error) {
+	sess, err := s.loadP2PSession(ctx, idOrCode, byID)
+	if err != nil {
+		return nil, err
+	}
+	status := strings.TrimSpace(in.Status)
+	if status != "" && !p2pStatuses[status] {
+		return nil, &Error{Code: ErrInvalid, Msg: "status must be answered, connected, completed, failed or cancelled"}
+	}
+	if len(in.AnswerSDP) > p2pMaxSDP || len(in.KemCiphertext) > p2pMaxKem || len(in.IceCandidate) > p2pMaxICE {
+		return nil, &Error{Code: ErrInvalid, Msg: "signal too large"}
+	}
+	answering := in.AnswerSDP != "" || in.KemCiphertext != "" || in.ReceiverCert != nil
+	prevClaim := sess.claimHash
+	switch {
+	case sess.isClaimedBy(a, in.ClaimToken):
+		if answering {
+			return nil, &Error{Code: ErrConflict, Msg: "this P2P session has already been answered"}
+		}
+	case sess.claimHash != "":
+		if answering || !sess.isSender(a) {
+			return nil, &Error{Code: ErrConflict, Msg: "this P2P session has already been joined"}
+		}
+	case !answering:
+		if !sess.isSender(a) {
+			return nil, &Error{Code: ErrInvalid, Msg: "answer_sdp is required to join a P2P session"}
+		}
+	default:
+		// The claim. The sender's own account may claim too: a person
+		// sending to another of their own devices.
+		if in.AnswerSDP == "" {
+			return nil, &Error{Code: ErrInvalid, Msg: "answer_sdp is required to join a P2P session"}
+		}
+		token := fedRandomToken(24)
+		sess.claimHash = p2pClaimHash(token)
+		sess.ClaimToken = token
+		sess.AnswerSDP = in.AnswerSDP
+		sess.KemCiphertext = in.KemCiphertext
+		sess.ReceiverCert = in.ReceiverCert
+		sess.Status = "answered"
+		if a.User != nil {
+			sess.receiverUserID = a.User.ID.String()
+			sess.ReceiverHandle = a.User.Username
+			if sess.ReceiverHandle == "" {
+				sess.ReceiverHandle = a.User.Name
+			}
+		}
+	}
+	if in.IceCandidate != "" {
+		if len(sess.IceCandidates) >= p2pMaxICECount {
+			return nil, &Error{Code: ErrInvalid, Msg: "too many ICE candidates"}
+		}
+		sess.IceCandidates = append(sess.IceCandidates, in.IceCandidate)
+	}
+	if status != "" {
+		sess.Status = status
+	}
+	rcJSON := ""
+	if sess.ReceiverCert != nil {
+		if b, err := json.Marshal(sess.ReceiverCert); err == nil {
+			rcJSON = string(b)
+		}
+	}
+	iceB, _ := json.Marshal(sess.IceCandidates)
+	// claim_hash in the WHERE makes the claim single: of two answers racing,
+	// only the first write matches.
+	tag, err := s.DB.Exec(ctx, `
+		UPDATE p2p_sessions SET receiver_handle=$1, receiver_cert_json=$2, kem_ciphertext=$3, answer_sdp=$4, ice_json=$5, status=$6,
+		       receiver_user_id=$7, claim_hash=$8
+		WHERE id=$9 AND claim_hash=$10
+	`, sess.ReceiverHandle, rcJSON, sess.KemCiphertext, sess.AnswerSDP, string(iceB), sess.Status,
+		sess.receiverUserID, sess.claimHash, sess.ID, prevClaim)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, &Error{Code: ErrConflict, Msg: "this P2P session has already been joined"}
+	}
+	return sess, nil
+}
+
+// GetP2PSession is a session for one of its parties: the sender, or the
+// receiver who claimed it with this account.
+func (s *Service) GetP2PSession(ctx context.Context, a Actor, idOrCode string) (*P2PTransferSession, error) {
+	sess, err := s.loadP2PSession(ctx, idOrCode, true)
+	if err != nil {
+		return nil, err
+	}
+	if !sess.isSender(a) && !sess.isClaimedBy(a, "") {
+		return nil, errP2PNotFound
+	}
+	return sess, nil
+}
+
+// JoinP2PSession is a session for whoever holds its code (the anonymous
+// join route, rate limited per client).
+func (s *Service) JoinP2PSession(ctx context.Context, code string) (*P2PTransferSession, error) {
+	return s.loadP2PSession(ctx, code, false)
+}
+
 // ---- Federation Overview Aggregate ----
 
+// FederationOverview is the federation page. Peer administration (grants,
+// backups, quotas) and the person invites, whose codes sign someone up, are
+// for admins. Anyone else gets this server's document and sign-in
+// providers, the peers that aren't revoked (name, endpoint and key, enough
+// to send them a drop) and their own P2P sessions.
 func (s *Service) FederationOverview(ctx context.Context, a Actor) (*FederationOverviewOut, error) {
+	if a.User == nil {
+		return nil, ErrUnauthorized
+	}
+	isAdmin := a.User.BaseRole == "admin"
 	_ = s.ensureFederationSchema(ctx)
 	doc, err := s.SignedServerDocument(ctx)
 	if err != nil {
@@ -1488,10 +1693,22 @@ func (s *Service) FederationOverview(ctx context.Context, a Actor) (*FederationO
 			var p PeerServer
 			if rows.Scan(&p.ServerID, &p.SignPubKey, &p.DisplayName, &p.EndpointURL, &p.TrustLevel, &p.QuotaBytes, &p.UsedBytes, &p.LastSeenAt, &p.CreatedAt) == nil {
 				peerNames[p.ServerID] = p.DisplayName
+				if !isAdmin {
+					if p.TrustLevel == "revoked" {
+						continue
+					}
+					p = PeerServer{ServerID: p.ServerID, SignPubKey: p.SignPubKey, DisplayName: p.DisplayName, EndpointURL: p.EndpointURL, TrustLevel: p.TrustLevel}
+				}
 				out.Peers = append(out.Peers, p)
 			}
 		}
 		rows.Close()
+	}
+
+	now := time.Now().Unix()
+	if !isAdmin {
+		out.P2PSessions = s.ownP2PSessions(ctx, a, now)
+		return out, nil
 	}
 
 	grantCounts := map[string]int{}
@@ -1545,7 +1762,6 @@ func (s *Service) FederationOverview(ctx context.Context, a Actor) (*FederationO
 		rows.Close()
 	}
 
-	now := time.Now().Unix()
 	base := strings.TrimRight(s.PublicURL, "/")
 	if rows, err := s.DB.Query(ctx, `SELECT code, role, note, expires_at, used_by FROM auth_invites WHERE expires_at > $1 ORDER BY expires_at DESC LIMIT 12`, now); err == nil {
 		for rows.Next() {
@@ -1558,16 +1774,9 @@ func (s *Service) FederationOverview(ctx context.Context, a Actor) (*FederationO
 		rows.Close()
 	}
 
-	if rows, err := s.DB.Query(ctx, `SELECT id, code, sender_handle, sender_server_id, receiver_handle, file_name, file_size, status, created_at, expires_at FROM p2p_sessions WHERE expires_at > $1 ORDER BY created_at DESC LIMIT 12`, now); err == nil {
-		for rows.Next() {
-			var ps P2PTransferSession
-			if rows.Scan(&ps.ID, &ps.Code, &ps.SenderHandle, &ps.SenderServerID, &ps.ReceiverHandle, &ps.FileName, &ps.FileSize, &ps.Status, &ps.CreatedAt, &ps.ExpiresAt) == nil {
-				ps.IceCandidates = []string{}
-				out.P2PSessions = append(out.P2PSessions, ps)
-			}
-		}
-		rows.Close()
-	}
+	// A session's code is what lets someone take the file, so even an admin
+	// sees only the sessions they are a party to.
+	out.P2PSessions = s.ownP2PSessions(ctx, a, now)
 
 	for i := range out.Backups {
 		_ = s.DB.QueryRow(ctx, `SELECT interval_mins FROM mutual_backup_schedules WHERE backup_id = $1`, out.Backups[i].ID).Scan(&out.Backups[i].ScheduleIntervalMins)
@@ -1575,6 +1784,25 @@ func (s *Service) FederationOverview(ctx context.Context, a Actor) (*FederationO
 	return out, nil
 }
 
+// ownP2PSessions are the caller's unexpired P2P sessions, as sender or as
+// the receiver who claimed one, newest first.
+func (s *Service) ownP2PSessions(ctx context.Context, a Actor, now int64) []P2PTransferSession {
+	out := []P2PTransferSession{}
+	uid := a.User.ID.String()
+	rows, err := s.DB.Query(ctx, `SELECT id, code, sender_handle, sender_server_id, receiver_handle, file_name, file_size, status, created_at, expires_at FROM p2p_sessions WHERE expires_at > $1 AND (sender_user_id = $2 OR receiver_user_id = $2) ORDER BY created_at DESC LIMIT 12`, now, uid)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ps P2PTransferSession
+		if rows.Scan(&ps.ID, &ps.Code, &ps.SenderHandle, &ps.SenderServerID, &ps.ReceiverHandle, &ps.FileName, &ps.FileSize, &ps.Status, &ps.CreatedAt, &ps.ExpiresAt) == nil {
+			ps.IceCandidates = []string{}
+			out = append(out, ps)
+		}
+	}
+	return out
+}
 
 // IssueLoginBearerToken issues a cross-origin Bearer API token during direct multi-server login.
 func (s *Service) IssueLoginBearerToken(ctx context.Context, userID uuid.UUID, label string) (string, error) {
