@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pock-drive-edge",
+  "main": "_worker.js",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application"
+  },
+  "vars": {
+    // Point to your headless (--no-web) or origin Pock Drive API server:
+    "DRIVE_API_ORIGIN": "https://api.example.com"
+  }
+}

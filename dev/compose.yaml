@@ -1,0 +1,70 @@
+# Local backing services for pock-drive.
+#
+#   Postgres  127.0.0.1:${DRIVE_PG_PORT}   (sticky gerry port pock-drive/postgres)
+#   RustFS    https://drive-s3.pock.test   (routed by gerry over dev-proxy)
+name: pock-drive
+
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: postgres.Dockerfile
+    image: pock-drive/postgres:17-pgvector
+    environment:
+      POSTGRES_USER: drive
+      POSTGRES_PASSWORD: drive-local
+      POSTGRES_DB: drive
+    ports:
+      - "127.0.0.1:${DRIVE_PG_PORT:?run via scripts/dev-services.sh}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drive -d drive"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  rustfs-volume-init:
+    image: alpine:3.22
+    user: root
+    command: ["sh", "-c", "chown -R 10001:10001 /data"]
+    volumes:
+      - rustfs-data:/data
+    restart: "no"
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0-rc.4
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: drive-local
+      RUSTFS_SECRET_KEY: drive-local-secret-change-me
+      RUSTFS_OBS_LOGGER_LEVEL: warn
+    volumes:
+      - rustfs-data:/data
+    networks:
+      default:
+      dev-proxy:
+        aliases:
+          - pock-drive-rustfs
+    depends_on:
+      rustfs-volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "sh", "-c", "curl -fsS http://127.0.0.1:9000/health/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+networks:
+  dev-proxy:
+    external: true
+
+volumes:
+  postgres-data:
+  rustfs-data:

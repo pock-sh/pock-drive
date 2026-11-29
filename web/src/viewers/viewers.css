@@ -1,0 +1,107 @@
+/* Viewer registry host (web/src/viewers/ViewerHost.tsx): the "view as" switch
+   and the note when a viewer hands over to the next one. Tokens only. */
+
+.viewer-host {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.viewer-host-stage {
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+}
+.viewer-host-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.viewer-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.viewer-switch .segmented button:focus-visible,
+.viewer-remember:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.viewer-remembered {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.viewer-remember {
+  border: 0;
+  padding: 4px 2px;
+  background: none;
+  color: var(--accent-text);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.viewer-note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-m);
+  background: var(--warn-wash);
+  color: var(--warn);
+  font-size: 13px;
+}
+.viewer-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+.viewer-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.viewer-problem.is-warn {
+  background: var(--warn-wash);
+  color: var(--warn);
+  box-shadow: none;
+}
+.viewer-problem svg {
+  flex: none;
+  margin-top: 1px;
+}
+.viewer-problem strong {
+  display: block;
+  color: var(--ink);
+}
+.viewer-problem.is-warn strong {
+  color: inherit;
+}
+.viewer-problem p {
+  margin: 4px 0 0;
+}
+.viewer-problem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+@media (max-width: 720px) {
+  .viewer-switch .segmented button {
+    min-height: 36px;
+  }
+}

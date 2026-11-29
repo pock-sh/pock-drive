@@ -1,0 +1,23 @@
+#!/bin/sh
+# Fast native GPUI iteration with Blaze (ra-jit).
+set -eu
+cd "$(dirname "$0")/.."
+project=$(pwd -P)
+tools="$project/.local/tools/ra-jit-8b15e4b"
+action=${1:-build}
+case "$action" in
+    run|build|status|stop) ;;
+    *) echo 'Usage: scripts/blaze-dev {run|build|status|stop}' >&2; exit 2 ;;
+esac
+export RUSTUP_TOOLCHAIN=1.99.0
+project_key=$(printf '%s' "$project" | shasum -a 256 | cut -c1-12)
+export RA_JIT_CACHE=off
+blaze_home="/tmp/pock-blaze-$(id -u)-$project_key"
+mkdir -p -m 700 "$blaze_home"
+export RA_JIT_HOME="$blaze_home"
+export CARGO_TARGET_DIR="$project/.local/blaze-target"
+export PATH="$tools:$HOME/.cargo/bin:$PATH"
+case "$action" in
+    run|build) exec cargo ra-jit "$action" -p pock-showcase --bin pock-showcase ;;
+    status|stop) exec cargo ra-jit "$action" ;;
+esac

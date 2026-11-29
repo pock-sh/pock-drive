@@ -1,0 +1,8 @@
+public/app/*.wasm
+public/app/*.wasm.gz
+public/app/pock_app.js
+public/app/snippets/
+public/app/p2p-bridge.js
+public/app/passkey-bridge.js
+public/app/sql-wasm.*
+public/app/wasm_exec.js

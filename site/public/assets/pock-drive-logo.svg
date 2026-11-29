@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="pock-bg" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191D1B"/>
+      <stop offset="52%" stop-color="#0E1110"/>
+      <stop offset="100%" stop-color="#070908"/>
+    </linearGradient>
+    <radialGradient id="pock-aura" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="var(--pock-accent, #10B981)" stop-opacity="0.28"/>
+      <stop offset="58%" stop-color="var(--pock-accent, #10B981)" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="var(--pock-accent, #10B981)" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pock-slab" x1="128" y1="96" x2="384" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="var(--pock-accent, #10B981)"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="pock-rim" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="50%" stop-color="var(--pock-accent, #10B981)" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <filter id="pock-glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <!-- Obsidian Squircle Monolith Base -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#pock-bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#pock-aura)"/>
+  <rect x="18" y="18" width="476" height="476" rx="110" stroke="url(#pock-rim)" stroke-width="4"/>
+
+  <!-- Subtle architectural inner hairline -->
+  <rect x="46" y="46" width="420" height="420" rx="86" stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="2"/>
+
+  <!-- Chamfered Pocket Monolith Slab (Logo A) -->
+  <g filter="url(#pock-glow)">
+    <path fill-rule="evenodd" clip-rule="evenodd"
+      d="M158 108C135.909 108 118 125.909 118 148V364C118 386.091 135.909 404 158 404H354C376.091 404 394 386.091 394 364V200L302 108H158ZM166 226C157.163 226 150 233.163 150 242C150 250.837 157.163 258 166 258H346C354.837 258 362 250.837 362 242C362 233.163 354.837 226 346 226H166ZM204 298C196.268 298 190 304.268 190 312C190 319.732 196.268 326 204 326H308C315.732 326 322 319.732 322 312C322 304.268 315.732 298 308 298H204Z"
+      fill="url(#pock-slab)"/>
+  </g>
+  <!-- Top-right chamfered fold highlight -->
+  <path d="M302 108V184C302 192.837 309.163 200 318 200H394L302 108Z" fill="#0B0F0D" fill-opacity="0.34"/>
+  <!-- Luminous pocket notch core pulse -->
+  <rect x="164" y="236" width="184" height="12" rx="6" fill="#060908"/>
+  <rect x="196" y="239" width="120" height="6" rx="3" fill="#6EE7B7" fill-opacity="0.88"/>
+</svg>

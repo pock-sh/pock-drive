@@ -1,0 +1,222 @@
+{
+ "about": "Search eval set: a small AEC practice drive (two projects) and realistic questions with known target files, plus out-of-domain queries that should find nothing. Run with DRIVE_TEST_EVAL=1 (docs/search.md). Text is synthetic but written the way these documents read; chunks carry the locators the worker writes.",
+ "docs": [
+  {"name": "Fire Engineering Report L3.pdf", "folder": "435 Bourke/Reports", "chunks": [
+   {"page": 1, "text": "Fire Engineering Report, 435 Bourke Street, Level 3 refurbishment. Executive summary. This report documents the Performance Solutions developed to address departures from the Deemed-to-Satisfy provisions of the National Construction Code. The assessment concludes that, with the measures listed in Section 6, the building satisfies the relevant Performance Requirements for fire safety."},
+   {"page": 4, "text": "Smoke hazard management. The level 3 tenancy is protected by an automatic sprinkler system to AS 2118.1 and a smoke detection and alarm system. Zone pressurisation is provided to the fire-isolated stairs. Smoke exhaust is not required given the floor area and the sprinkler protection."},
+   {"page": 7, "text": "Egress. The travel distance to the nearest exit is extended to 45 m where the Deemed-to-Satisfy limit is 40 m. Occupants can reach two fire-isolated exits; egress widths of 1000 mm are maintained. ASET/RSET analysis shows a safety margin of 180 seconds."}
+  ]},
+  {"name": "RFI-042 Facade bracket.pdf", "folder": "435 Bourke/RFIs", "chunks": [
+   {"page": 1, "text": "Request for Information RFI-042. Subject: curtain wall bracket at gridline C/7. The curtain wall bracket at gridline C/7 clashes with the slab edge beam on levels 4 to 9. The contractor proposes a revised bracket offset of 40 mm with a longer anchor channel. Please confirm the structural engineer accepts the revised fixing before fabrication."},
+   {"page": 2, "text": "Response: the structural engineer accepts the 40 mm offset subject to a minimum edge distance of 150 mm for the cast-in anchor channel. Facade consultant to update shop drawings FA-310 to FA-318."}
+  ]},
+  {"name": "RFI-057 Basement waterproofing.pdf", "folder": "435 Bourke/RFIs", "chunks": [
+   {"page": 1, "text": "Request for Information RFI-057. Water is entering through the basement retaining wall at grid A/2 after heavy rain, with efflorescence on the inside face. The builder asks whether a crystalline waterproofing additive can be injected or whether a negative-side membrane is required. Photos attached."}
+  ]},
+  {"name": "Minutes - Design meeting 14 Oct.docx", "folder": "435 Bourke/Meetings", "chunks": [
+   {"paragraph": 1, "text": "Design team meeting no. 12, 14 October. Attendees: Carl (Pock), Ben (Pock), Harrison, mechanical and structural consultants. Apologies: landscape architect."},
+   {"paragraph": 4, "text": "Item 3. Plant room. The meeting agreed to relocate the plant room from basement 2 to the roof to free up car parking. Action: mechanical engineer to issue a revised duct layout by Friday; structural engineer to check roof loads for the chillers."},
+   {"paragraph": 7, "text": "Item 5. Cost. The quantity surveyor reported a budget overrun on joinery of about $85,000. Options to value-manage the reception desk and kitchen joinery to be presented at the next meeting on 28 October."}
+  ]},
+  {"name": "Minutes - Site meeting 28 Oct.docx", "folder": "435 Bourke/Meetings", "chunks": [
+   {"paragraph": 1, "text": "Site meeting no. 31, 28 October. Programme: the level 5 slab pour was postponed two days because of rain and is now booked for Thursday. Formwork for level 6 has started."},
+   {"paragraph": 3, "text": "Safety: a near miss was reported on Tuesday when an unsecured scaffold plank fell from level 4 into the exclusion zone. Nobody was injured. The scaffolder has re-inspected all levels and toe boards are being added."},
+   {"paragraph": 5, "text": "The tower crane passed its monthly inspection. Deliveries remain limited to the Little Bourke Street loading zone between 7 am and 10 am."}
+  ]},
+  {"name": "Lease schedule 435 Bourke.xlsx", "folder": "435 Bourke/Leasing", "chunks": [
+   {"sheet": "Tenancies", "row": 1, "text": "Tenant | Level | Net lettable area (sqm) | Rent per sqm | Lease expiry | Incentive\nNorthwind Legal | 10 | 1,210 | $650 | 30/06/2029 | 20%\nContoso Engineering | 11 | 1,190 | $640 | 31/12/2027 | 15%\nVacant | 12 | 1,205 | - | available from March | -\nVacant | 14 | 980 | - | available now | -"}
+  ]},
+  {"name": "Acoustic report.pdf", "folder": "435 Bourke/Reports", "chunks": [
+   {"page": 3, "text": "Measured ambient noise levels on the eastern boundary, which faces the rail corridor, exceeded 55 dB(A) at night when freight trains pass. To achieve internal design levels in the apartments we recommend double glazing with laminated glass to bedrooms facing the railway."},
+   {"page": 6, "text": "Mechanical plant noise. Rooftop condensers shall not exceed 45 dB(A) at the nearest residential boundary at night. Acoustic louvres are required to the plant enclosure."}
+  ]},
+  {"name": "Structural calcs transfer beam.pdf", "folder": "435 Bourke/Structure", "chunks": [
+   {"page": 2, "text": "Transfer beam TB1 at level 2 carries the column loads from the tower above where columns step out over the lobby. Deflection is limited to span/500 under service loads. The beam is 1200 deep post-tensioned concrete."}
+  ]},
+  {"name": "Hydraulic services spec.pdf", "folder": "435 Bourke/Specifications", "chunks": [
+   {"page": 5, "text": "Cold water pipework shall be copper type B. Hot water plant: two gas-fired continuous flow heaters on the roof with a recirculating ring main. Backflow prevention devices are required at the property boundary and to the fire service."}
+  ]},
+  {"name": "Invoice 1187 Lendlease.pdf", "folder": "435 Bourke/Finance", "chunks": [
+   {"page": 1, "text": "Tax invoice 1187 from Lendlease Building to the owner. Progress claim no. 7 for work completed to 30 September. Amount payable: $412,300 including GST, due within 30 days of the date of this invoice."}
+  ]},
+  {"name": "Invoice 1042 Pock.pdf", "folder": "435 Bourke/Finance", "chunks": [
+   {"page": 1, "text": "Invoice 1042. Pock Pty Ltd. Professional services for 435 Bourke St, October. Design development, 42 hours at $180 per hour. Total $7,560 including GST. Payment terms 14 days."}
+  ]},
+  {"name": "IMG_2231 north elevation.jpg", "folder": "435 Bourke/Site photos", "modality": "image", "chunks": [
+   {"text": "Photo of the north elevation of the building under construction: scaffolding wraps the facade up to level 6, facade panels are being installed from a boom lift, and a crane is visible on the right."}
+  ]},
+  {"name": "IMG_2240 basement.jpg", "folder": "435 Bourke/Site photos", "modality": "image", "chunks": [
+   {"text": "Photo inside the basement car park showing a damp patch and white efflorescence staining on the concrete retaining wall near a column."}
+  ]},
+  {"name": "Landscape plan rev C.pdf", "folder": "435 Bourke/Landscape", "chunks": [
+   {"page": 1, "text": "Planting schedule: native grasses and Lomandra to the forecourt, three new street trees (Lophostemon confertus) in structural soil cells along Bourke Street, and a green wall to the lobby."}
+  ]},
+  {"name": "Asbestos register.pdf", "folder": "435 Bourke/Reports", "chunks": [
+   {"page": 2, "text": "The hazardous materials survey identified bonded asbestos-containing sheeting in the switch room ceiling and vinyl floor tiles on level 1. Removal by a licensed contractor is required before demolition starts. Lead paint was not detected."}
+  ]},
+  {"name": "Car park ventilation.pdf", "folder": "435 Bourke/Services", "chunks": [
+   {"page": 1, "text": "The basement car park exhaust fans are sized for 6 air changes per hour, with carbon monoxide monitoring controlling fan speed in accordance with AS 1668.2. Make-up air is drawn through the vehicle entry."}
+  ]},
+  {"name": "Specification - Section 08 Doors and hardware.pdf", "folder": "435 Bourke/Specifications", "chunks": [
+   {"page": 3, "text": "Section 08 Doors and hardware. Fire doors to stair and service shafts shall have a fire resistance level of -/60/30, be self-closing and tested to AS 1905.1. Door hardware is satin stainless steel; lever handles throughout."},
+   {"page": 4, "text": "Keying: master-keyed system with restricted profile; tenancy entry doors on electronic access control. Door closers shall have adjustable delayed action."}
+  ]},
+  {"name": "Specification - Section 09 Finishes.pdf", "folder": "435 Bourke/Specifications", "chunks": [
+   {"page": 2, "text": "Section 09 Finishes. Wet area floor tiles shall achieve a slip resistance classification of P4 to AS 4586, with a fall to waste. Carpet tiles to offices: nylon loop pile, 600 x 600."},
+   {"page": 5, "text": "Painting: low-VOC acrylic, three coats to plasterboard walls. Feature walls in the lobby to receive a timber veneer panel finish."}
+  ]},
+  {"name": "Architectural specification rev A.pdf", "folder": "435 Bourke/Specifications", "chunks": [
+   {"page": 12, "text": "Section 3.2 Fire egress. Each storey shall be served by two fire-isolated stairs with a minimum clear width of 1000 mm. Stair pressurisation is required for buildings over 25 m effective height."},
+   {"page": 13, "text": "Section 3.3 Facade. The facade uses vertical timber cladding with black steel flashings. All glazing shall be double glazed with a U-value not exceeding 2.0 W/m2K."},
+   {"page": 20, "text": "Section 4 Structure. The structure is a post-tensioned concrete slab on an 8.4 m grid, with steel transfer beams at level 2."}
+  ]},
+  {"name": "Geotechnical report.pdf", "folder": "435 Bourke/Reports", "chunks": [
+   {"page": 4, "text": "Three boreholes were drilled to 12 m. Fill and stiff clay overlie weathered sandstone, which was encountered at 6.0 to 6.5 m depth. Groundwater was measured at 4.5 m. Pad footings founded on sandstone may adopt an allowable bearing pressure of 1,500 kPa."}
+  ]},
+  {"name": "Planning permit conditions.pdf", "folder": "435 Bourke/Planning", "chunks": [
+   {"page": 2, "text": "Condition 14. Construction hours. Works are permitted between 7 am and 6 pm Monday to Friday and 8 am to 1 pm Saturday. No work on Sundays or public holidays without the responsible authority's written consent."},
+   {"page": 3, "text": "Condition 18. Before works start, a construction management plan must be approved, including traffic, dust, noise and waste controls."}
+  ]},
+  {"name": "Construction programme rev 4.pdf", "folder": "435 Bourke/Programme", "chunks": [
+   {"page": 1, "text": "Construction programme revision 4. Key milestones: structure topped out 20 February; facade closed in 15 April; services commissioning June; practical completion 31 July 2027, two weeks later than revision 3 because of wet weather delays."}
+  ]},
+  {"name": "Section J energy report.pdf", "folder": "435 Bourke/Reports", "chunks": [
+   {"page": 2, "text": "NCC Section J compliance. The glazing system performs with a total system U-value of 2.0 and SHGC of 0.35, meeting the façade calculator for climate zone 6. A 40 kW rooftop solar photovoltaic array is proposed. Lighting power density complies with Part J6."}
+  ]},
+  {"name": "Accessibility report.pdf", "folder": "435 Bourke/Reports", "chunks": [
+   {"page": 3, "text": "Access for people with a disability. The Bourke Street entrance ramp has a gradient of 1:14 with handrails both sides; tactile ground surface indicators at the top and bottom. An accessible unisex toilet is provided on each floor and both lifts serve all levels."}
+  ]},
+  {"name": "Defects list level 4.xlsx", "folder": "435 Bourke/Handover", "chunks": [
+   {"sheet": "Level 4", "row": 1, "text": "Item | Location | Defect | Trade | Status\n1 | Kitchen | Cracked floor tile | Tiler | Open\n2 | Office 4.03 | Paint touch-up to wall | Painter | Open\n3 | Stair door | Door closer not latching | Hardware | Closed\n4 | Bathroom | Silicone missing at basin | Plumber | Open"}
+  ]},
+  {"name": "Variation 12 - additional data cabling.pdf", "folder": "435 Bourke/Contract", "chunks": [
+   {"page": 1, "text": "Variation 12. Additional data cabling to levels 10 and 11 at the tenant's request: 64 extra outlets with Cat6A cable. Cost $18,400 excluding GST. Approved by the superintendent on 3 October; time extension nil."}
+  ]},
+  {"name": "Tender evaluation report.pdf", "folder": "435 Bourke/Contract", "chunks": [
+   {"page": 5, "text": "Three tenders were received. After assessment of price, programme and capability, the panel recommends awarding the main contract to Lendlease Building at a lump sum of $48.2 million. Built Pty Ltd ranked second."}
+  ]},
+  {"name": "SWMS - Working at heights.pdf", "folder": "435 Bourke/Safety", "chunks": [
+   {"page": 1, "text": "Safe Work Method Statement: working at heights. Workers on scaffolds and elevated work platforms must wear a harness clipped to an approved anchor, toe boards and guardrails must be in place, and tools are tethered. Exclusion zones are set up below."}
+  ]},
+  {"name": "Waste management plan.pdf", "folder": "435 Bourke/Planning", "chunks": [
+   {"page": 2, "text": "Construction and demolition waste will be separated on site into concrete, metals, timber and general waste. The target is to recycle at least 80% by weight; dockets from the licensed recycler are kept for reporting."}
+  ]},
+  {"name": "Traffic management plan.pdf", "folder": "435 Bourke/Planning", "chunks": [
+   {"page": 2, "text": "Truck access is from Little Bourke Street via a traffic-controlled gate. Trucks reverse into the loading zone under the direction of an accredited traffic controller; pedestrians are diverted with a covered walkway. Concrete trucks queue on the eastern side."}
+  ]},
+  {"name": "Kitchen joinery shop drawings.pdf", "folder": "435 Bourke/Shop drawings", "chunks": [
+   {"page": 2, "text": "Kitchen joinery: benchtops in 20 mm engineered stone with a 40 mm mitred edge; two-pack polyurethane cabinet doors; soft-close drawers; integrated dishwasher and fridge panels."}
+  ]},
+  {"name": "Fire sprinkler maintenance contract.pdf", "folder": "120 Collins/Maintenance", "chunks": [
+   {"page": 1, "text": "Service agreement for the routine maintenance of the fire sprinkler system at 120 Collins Street to AS 1851: monthly pump tests, six-monthly valve inspections and annual flow tests. Contract term three years."}
+  ]},
+  {"name": "Fire extinguisher inspection log.xlsx", "folder": "120 Collins/Maintenance", "chunks": [
+   {"sheet": "2026", "row": 1, "text": "Extinguisher ID | Location | Type | Last inspection | Result\nFE-01 | Lobby | CO2 | 02/09/2026 | Pass\nFE-02 | Level 1 corridor | Dry chemical | 02/09/2026 | Pass\nFE-03 | Plant room | CO2 | 02/09/2026 | Recharge"}
+  ]},
+  {"name": "Lift upgrade proposal.pdf", "folder": "120 Collins/Proposals", "chunks": [
+   {"page": 1, "text": "Proposal to modernise the two passenger lifts at 120 Collins Street: new machine-room-less drives, destination control and car interiors. Estimated cost $640,000; each lift out of service for six weeks."}
+  ]},
+  {"name": "Cleaning contract 120 Collins.pdf", "folder": "120 Collins/Maintenance", "chunks": [
+   {"page": 1, "text": "Commercial cleaning services for the common areas and tenancies, five nights a week, including window cleaning quarterly and carpet steam cleaning annually."}
+  ]},
+  {"name": "Concept design report 120 Collins.pdf", "folder": "120 Collins/Design", "chunks": [
+   {"page": 6, "text": "The concept refurbishes the ground floor lobby with a new café, end-of-trip facilities in the basement with 120 bicycle spaces and showers, and a rooftop terrace for tenants."}
+  ]},
+  {"name": "Fire Engineering Report 120 Collins.pdf", "folder": "120 Collins/Reports", "chunks": [
+   {"page": 2, "text": "Fire engineering brief for the 120 Collins Street basement car park. A Performance Solution is proposed for the omission of smoke exhaust to the car park, relying on sprinklers and natural ventilation openings. Consultation with Fire Rescue Victoria is pending."}
+  ]},
+  {"name": "Lease schedule 120 Collins.xlsx", "folder": "120 Collins/Leasing", "chunks": [
+   {"sheet": "Tenancies", "row": 1, "text": "Tenant | Level | Net lettable area (sqm) | Rent per sqm | Lease expiry\nFabrikam | 2 | 640 | $520 | 30/06/2028\nAdventure Works | 3 | 655 | $525 | 31/03/2030\nTailspin Toys | 4 | 650 | $530 | 30/09/2029\nAll floors leased."}
+  ]},
+  {"name": "Remittance advice 1180.pdf", "folder": "435 Bourke/Finance", "chunks": [
+   {"page": 1, "text": "Remittance advice. Payment of $389,950 for invoice 1180 (progress claim no. 6) was made to Lendlease Building by electronic transfer on 12 September. This claim is now paid in full."}
+  ]},
+  {"name": "Acoustic report 120 Collins.pdf", "folder": "120 Collins/Reports", "chunks": [
+   {"page": 4, "text": "Office tenancies: noise from the rooftop mechanical plant and the ceiling-mounted fan coil units was measured at 42 dB(A) in the open-plan areas, within the 45 dB(A) design target. No upgrade to the façade is needed."}
+  ]},
+  {"name": "Minutes - Design meeting 30 Sep.docx", "folder": "435 Bourke/Meetings", "chunks": [
+   {"paragraph": 4, "text": "Item 2. Plant room options. The team compared keeping the plant room in basement 2 against moving it to the roof. No decision yet: the mechanical engineer will price both options and the architect will test the roof setbacks before the next meeting."}
+  ]},
+  {"name": "Geotechnical desktop study 120 Collins.pdf", "folder": "120 Collins/Reports", "chunks": [
+   {"page": 1, "text": "Desktop study only: published geological maps suggest Silurian siltstone below the site, but the depth to rock is unknown until boreholes are drilled. An intrusive investigation is recommended before design development."}
+  ]},
+  {"name": "RFI-038 Window head flashing.pdf", "folder": "435 Bourke/RFIs", "chunks": [
+   {"page": 1, "text": "Request for Information RFI-038. Water is getting in at the window head flashing on level 7 apartments during storms. The builder proposes an additional sealant bead and a revised flashing profile; the facade consultant to confirm the detail."}
+  ]},
+  {"name": "Defects list level 3.xlsx", "folder": "435 Bourke/Handover", "chunks": [
+   {"sheet": "Level 3", "row": 1, "text": "Item | Location | Defect | Trade | Status\n1 | Lobby | Scuffed skirting | Painter | Closed\n2 | Office 3.01 | Ceiling tile stained | Ceilings | Closed\n3 | Kitchenette | Loose cupboard hinge | Joiner | Closed\nAll items closed."}
+  ]},
+  {"name": "Variation 9 - extra power outlets.pdf", "folder": "435 Bourke/Contract", "chunks": [
+   {"page": 1, "text": "Variation 9. Additional general power outlets to the level 10 tenancy: 22 double GPOs on dedicated circuits. Cost $6,950 excluding GST. Approved 18 August."}
+  ]},
+  {"name": "Minutes - Site meeting 14 Oct.docx", "folder": "435 Bourke/Meetings", "chunks": [
+   {"paragraph": 1, "text": "Site meeting no. 29, 14 October. The level 4 slab was poured on Monday as planned. No safety incidents were reported this fortnight. Façade installation will start on level 2 next week."}
+  ]},
+  {"name": "Construction programme rev 3.pdf", "folder": "435 Bourke/Programme", "chunks": [
+   {"page": 1, "text": "Construction programme revision 3 (superseded by revision 4). Practical completion forecast for 17 July 2027. Structure top-out planned for early February."}
+  ]}
+ ],
+ "queries": [
+  {"q": "does the building meet fire safety requirements", "want": ["Fire Engineering Report L3.pdf", "Fire Engineering Report 120 Collins.pdf"]},
+  {"q": "where did we decide to put the plant room", "want": ["Minutes - Design meeting 14 Oct.docx"]},
+  {"q": "which floors are empty for tenants", "want": ["Lease schedule 435 Bourke.xlsx"]},
+  {"q": "noise from the train line", "want": ["Acoustic report.pdf"]},
+  {"q": "is there any asbestos on site", "want": ["Asbestos register.pdf"]},
+  {"q": "what trees are being planted on the street", "want": ["Landscape plan rev C.pdf"]},
+  {"q": "how much do we owe the builder", "want": ["Invoice 1187 Lendlease.pdf"]},
+  {"q": "glass wall fixing problem near the slab", "want": ["RFI-042 Facade bracket.pdf"]},
+  {"q": "how wide do the fire stairs need to be", "want": ["Architectural specification rev A.pdf", "Fire Engineering Report L3.pdf"]},
+  {"q": "what slip rating do the bathroom tiles need", "want": ["Specification - Section 09 Finishes.pdf"]},
+  {"q": "which doors have to be fire rated", "want": ["Specification - Section 08 Doors and hardware.pdf"]},
+  {"q": "how deep is the rock under the site", "want": ["Geotechnical report.pdf"]},
+  {"q": "what hours are we allowed to work on site", "want": ["Planning permit conditions.pdf"]},
+  {"q": "when is practical completion", "want": ["Construction programme rev 4.pdf"]},
+  {"q": "does the glazing meet energy efficiency requirements", "want": ["Section J energy report.pdf"]},
+  {"q": "wheelchair access at the entrance", "want": ["Accessibility report.pdf"]},
+  {"q": "leaking basement wall", "want": ["RFI-057 Basement waterproofing.pdf", "IMG_2240 basement.jpg"]},
+  {"q": "what defects are still open on level 4", "want": ["Defects list level 4.xlsx"]},
+  {"q": "how much did the extra data cabling cost", "want": ["Variation 12 - additional data cabling.pdf"]},
+  {"q": "who won the tender for the main contract", "want": ["Tender evaluation report.pdf"]},
+  {"q": "how do workers stay safe on scaffolding", "want": ["SWMS - Working at heights.pdf"]},
+  {"q": "recycling construction waste", "want": ["Waste management plan.pdf"]},
+  {"q": "how will trucks get onto the site", "want": ["Traffic management plan.pdf"]},
+  {"q": "stone benchtop thickness in the kitchen", "want": ["Kitchen joinery shop drawings.pdf"]},
+  {"q": "photo of the scaffolding on the north side", "want": ["IMG_2231 north elevation.jpg"]},
+  {"q": "what does the transfer beam support", "want": ["Structural calcs transfer beam.pdf"]},
+  {"q": "hot water system for the building", "want": ["Hydraulic services spec.pdf"]},
+  {"q": "car park exhaust fans", "want": ["Car park ventilation.pdf"]},
+  {"q": "was anyone hurt in the scaffold incident", "want": ["Minutes - Site meeting 28 Oct.docx"]},
+  {"q": "why was the concrete pour delayed", "want": ["Minutes - Site meeting 28 Oct.docx"]},
+  {"q": "is the joinery over budget", "want": ["Minutes - Design meeting 14 Oct.docx"]},
+  {"q": "end of trip facilities for cyclists", "want": ["Concept design report 120 Collins.pdf"]},
+  {"q": "how long will the lifts be out of service", "want": ["Lift upgrade proposal.pdf"]},
+  {"q": "fire reports", "want": ["Fire Engineering Report L3.pdf"]},
+  {"q": "RFI-042", "want": ["RFI-042 Facade bracket.pdf"]},
+  {"q": "C/7 bracket", "want": ["RFI-042 Facade bracket.pdf"]},
+  {"q": "invoice 1042", "want": ["Invoice 1042 Pock.pdf"]},
+  {"q": "lease schedule", "want": ["Lease schedule 435 Bourke.xlsx", "Lease schedule 120 Collins.xlsx"]},
+  {"q": "design meeting minutes", "want": ["Minutes - Design meeting 14 Oct.docx", "Minutes - Design meeting 30 Sep.docx"]},
+  {"q": "acoustic", "want": ["Acoustic report.pdf"]},
+  {"q": "borehole groundwater", "want": ["Geotechnical report.pdf"]},
+  {"q": "section J", "want": ["Section J energy report.pdf"]},
+  {"q": "door hardware", "want": ["Specification - Section 08 Doors and hardware.pdf"]},
+  {"q": "sprinkler maintenance", "want": ["Fire sprinkler maintenance contract.pdf"]},
+  {"q": "extinguisher inspections", "want": ["Fire extinguisher inspection log.xlsx"]},
+  {"q": "who has to check the roof can hold the chillers", "want": ["Minutes - Design meeting 14 Oct.docx"]},
+  {"q": "what bearing capacity can the footings use", "want": ["Geotechnical report.pdf"]},
+  {"q": "tenant incentive on level 10", "want": ["Lease schedule 435 Bourke.xlsx"]},
+  {"q": "has wet weather pushed out handover", "want": ["Construction programme rev 4.pdf"]},
+  {"q": "laminated glass for apartments near the railway", "want": ["Acoustic report.pdf"]},
+  {"q": "which consultant must update the facade shop drawings", "want": ["RFI-042 Facade bracket.pdf"]},
+  {"q": "pizza recipe with mozzarella", "nonsense": true},
+  {"q": "quarterly marketing plan for social media", "nonsense": true},
+  {"q": "best hiking trails in tasmania", "nonsense": true},
+  {"q": "how to train a puppy to sit", "nonsense": true},
+  {"q": "bitcoin price prediction", "nonsense": true},
+  {"q": "symptoms of the common cold", "nonsense": true},
+  {"q": "football results from the weekend", "nonsense": true},
+  {"q": "learn to play guitar chords", "nonsense": true},
+  {"q": "cheap flights to bali", "nonsense": true},
+  {"q": "chocolate cake baking time", "nonsense": true}
+ ]
+}

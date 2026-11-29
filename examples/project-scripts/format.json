@@ -1,0 +1,31 @@
+{
+  "format": "pock-project",
+  "version": "1.0.0-dev",
+  "schema_level": 10000,
+  "application_id": "0x4F50524A",
+  "requires": {
+    "drive_api": 1,
+    "script_api": 1
+  },
+  "components": {
+    "schema": "schema/create.sql",
+    "interchange": "schema/interchange/1.0/schema.json",
+    "registry": "operations/registry.json",
+    "seed": "seed/seed.json",
+    "template": "template/template.json",
+    "wizard": null,
+    "scripts": [
+      {"path": "scripts/create_project.lua", "bind": "Projects"},
+      {"path": "scripts/request_files.lua", "bind": "Projects"},
+      {"path": "scripts/inbox_tagger.lua", "bind": "Projects"},
+      {"path": "scripts/classified_log.lua", "bind": "Projects"},
+      {"path": "scripts/handover.lua", "bind": "Projects"},
+      {"path": "scripts/stale_requests.lua", "bind": "Projects"},
+      {"path": "scripts/tidy.lua", "bind": "Projects"}
+    ]
+  },
+  "migrations": [],
+  "bundle": {
+    "include": ["format.json", "schema/", "operations/", "seed/", "template/", "migrations/", "scripts/"]
+  }
+}

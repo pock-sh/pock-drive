@@ -1,0 +1,15 @@
+{
+  "about": "rosetta's JS host (hosts/js/src) and three adapter (hosts/js-three/src), copied unchanged from the commit below. The host's dist/ (jco transpile of the component) is not committed: scripts/rosetta-host.mjs builds it from the component image pinned here, the one api/Dockerfile pins (a web test checks they match). The worker pins its own image in worker/Dockerfile and may be ahead: today the web host is at 25a5f08 and the worker at 519ec66 (materialExport). Update all of this together: copy hosts/js/src and hosts/js-three/src from that commit, bump the image and sha256, then run scripts/rosetta-host.mjs.",
+  "repo": "github.com/Nano112/olsyn-rosetta",
+  "commit": "25a5f0803969d67a2197eb9e8da2f64f604e5a90",
+  "commitTime": "2026-11-13T10:34:59+11:00",
+  "licence": "js: LicenseRef-Proprietary (rosetta's own, private); three: MIT (three/LICENSE)",
+  "component": {
+    "image": "ghcr.io/geyervalmont/olsyn-rosetta-wasm:25a5f08@sha256:bf1f97e775c2c9daec8f077752832fd5d768b5294891bba7625304a001739a62",
+    "path": "/rosetta_component.wasm",
+    "bytes": 45853029,
+    "sha256": "596c2d5c7b01fd9fb3c58494ab22f75d2fc563f24560810b2accd155018958bd"
+  },
+  "jcoTranspile": "0.20.0",
+  "preview2Shim": "0.30.0"
+}

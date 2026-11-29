@@ -1,0 +1,103 @@
+{
+  "about": "Which wizard steps apply (docs/scripts-v2-spec.md S-20). Each case: the steps' `when` (null: always) with the fields each step holds, the answers, and the indexes of the steps that apply. web/src/scripts/when.ts runs these; the server's ValidateAction should agree.",
+  "cases": [
+    {
+      "name": "no conditions: every step applies",
+      "steps": [{ "fields": ["name"], "when": null }, { "fields": ["kind"], "when": null }],
+      "values": {},
+      "active": [0, 1]
+    },
+    {
+      "name": "is: matches",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["floors"], "when": { "field": "kind", "is": "tower" } }],
+      "values": { "kind": "tower" },
+      "active": [0, 1]
+    },
+    {
+      "name": "is: does not match",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["floors"], "when": { "field": "kind", "is": "tower" } }],
+      "values": { "kind": "house" },
+      "active": [0]
+    },
+    {
+      "name": "is: missing value does not match",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["floors"], "when": { "field": "kind", "is": "tower" } }],
+      "values": {},
+      "active": [0]
+    },
+    {
+      "name": "is_not: a different value",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["lot"], "when": { "field": "kind", "is_not": "tower" } }],
+      "values": { "kind": "house" },
+      "active": [0, 1]
+    },
+    {
+      "name": "is_not: the same value",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["lot"], "when": { "field": "kind", "is_not": "tower" } }],
+      "values": { "kind": "tower" },
+      "active": [0]
+    },
+    {
+      "name": "is_not: a missing value is not anything",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["lot"], "when": { "field": "kind", "is_not": "tower" } }],
+      "values": {},
+      "active": [0, 1]
+    },
+    {
+      "name": "any_of: one of them",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["floors"], "when": { "field": "kind", "any_of": ["tower", "block"] } }],
+      "values": { "kind": "block" },
+      "active": [0, 1]
+    },
+    {
+      "name": "any_of: none of them",
+      "steps": [{ "fields": ["kind"], "when": null }, { "fields": ["floors"], "when": { "field": "kind", "any_of": ["tower", "block"] } }],
+      "values": { "kind": "house" },
+      "active": [0]
+    },
+    {
+      "name": "checked true: ticked",
+      "steps": [{ "fields": ["seed"], "when": null }, { "fields": ["template"], "when": { "field": "seed", "checked": true } }],
+      "values": { "seed": true },
+      "active": [0, 1]
+    },
+    {
+      "name": "checked true: not ticked",
+      "steps": [{ "fields": ["seed"], "when": null }, { "fields": ["template"], "when": { "field": "seed", "checked": true } }],
+      "values": { "seed": false },
+      "active": [0]
+    },
+    {
+      "name": "checked false: missing counts as not ticked",
+      "steps": [{ "fields": ["seed"], "when": null }, { "fields": ["why"], "when": { "field": "seed", "checked": false } }],
+      "values": {},
+      "active": [0, 1]
+    },
+    {
+      "name": "numbers and strings compare as text",
+      "steps": [{ "fields": ["floors"], "when": null }, { "fields": ["lift"], "when": { "field": "floors", "is": "3" } }],
+      "values": { "floors": 3 },
+      "active": [0, 1]
+    },
+    {
+      "name": "a value from a step that does not apply is missing",
+      "steps": [
+        { "fields": ["kind"], "when": null },
+        { "fields": ["floors"], "when": { "field": "kind", "is": "tower" } },
+        { "fields": ["lift"], "when": { "field": "floors", "is": "40" } }
+      ],
+      "values": { "kind": "house", "floors": "40" },
+      "active": [0]
+    },
+    {
+      "name": "chained conditions all hold",
+      "steps": [
+        { "fields": ["kind"], "when": null },
+        { "fields": ["floors"], "when": { "field": "kind", "is": "tower" } },
+        { "fields": ["lift"], "when": { "field": "floors", "is": "40" } }
+      ],
+      "values": { "kind": "tower", "floors": "40" },
+      "active": [0, 1, 2]
+    }
+  ]
+}

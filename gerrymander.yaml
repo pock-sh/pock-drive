@@ -1,0 +1,25 @@
+# Local dev routing for pock-drive.
+#
+#   ./scripts/dev-services.sh   # Postgres + RustFS containers
+#   ./scripts/dev.sh            # gerry dev (API + SPA) plus worker
+#
+#   https://drive.pock.test      SPA (Vite) — proxies /api, /mcp, /auth to the API
+#   https://drive-api.pock.test  Go API directly (curl, MCP clients)
+#   https://drive-s3.pock.test   RustFS (browser uploads use signed URLs here)
+project: pock-drive
+zone: pock.test
+
+services:
+  web:
+    hostnames: [drive.pock.test]
+    port_pool: dev
+    dev: cd web && npm run dev -- --port {PORT} --host 0.0.0.0 --strictPort
+
+  api:
+    hostnames: [drive-api.pock.test]
+    port_pool: dev
+    dev: ./scripts/run-api.sh {PORT}
+
+  s3:
+    hostnames: [drive-s3.pock.test]
+    docker: { network: dev-proxy, host: pock-drive-rustfs, port: 9000 }

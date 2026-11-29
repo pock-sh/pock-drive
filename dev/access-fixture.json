@@ -1,0 +1,9 @@
+{
+  "_comment": "Local development user fixture seeded on API start in dev mode.",
+  "people": [
+    { "subject": "dev:user:1", "email": "admin@example.com", "name": "Admin", "is_staff": true, "base_role": "admin" },
+    { "subject": "dev:user:2", "email": "alex@example.com", "name": "Alex (member)", "is_staff": true, "base_role": "member" },
+    { "subject": "dev:user:3", "email": "sam@example.com", "name": "Sam (member)", "is_staff": true, "base_role": "member" },
+    { "subject": "dev:user:4", "email": "guest@example.com", "name": "Casey (guest)", "is_staff": false, "base_role": "guest" }
+  ]
+}

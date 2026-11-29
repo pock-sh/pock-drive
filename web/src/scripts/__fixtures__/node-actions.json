@@ -1,0 +1,126 @@
+{
+  "actions": [
+    {
+      "action": "create",
+      "anchor_id": "00000000-0000-4000-8000-000000000003",
+      "binding_id": "00000000-0000-4000-8000-000000000012",
+      "can_run": true,
+      "form": [],
+      "label": "Create project",
+      "placement": [
+        "new_menu"
+      ],
+      "preview": "available",
+      "rights": [
+        {
+          "right": "drive.create",
+          "risk": "low",
+          "scope": "binding",
+          "sentence": "Create folders in the folder it is attached to"
+        },
+        {
+          "right": "drive.read",
+          "risk": "low",
+          "scope": "binding",
+          "sentence": "Read folders and files in the folder it is attached to, only where the person running it can"
+        }
+      ],
+      "script": {
+        "id": "00000000-0000-4000-8000-000000000013",
+        "path": "scripts/wizard.lua",
+        "source": "wizard",
+        "title": "New project"
+      },
+      "script_id": "00000000-0000-4000-8000-000000000013",
+      "steps": [
+        {
+          "fields": [
+            {
+              "label": "Name",
+              "max_length": 40,
+              "name": "name",
+              "pattern": "[A-Za-z0-9 ]+",
+              "required": true,
+              "type": "text"
+            },
+            {
+              "default": "house",
+              "label": "Kind",
+              "name": "kind",
+              "options": [
+                {
+                  "label": "A tower",
+                  "value": "tower"
+                },
+                {
+                  "label": "A house",
+                  "value": "house"
+                }
+              ],
+              "type": "select"
+            }
+          ],
+          "title": "The project"
+        },
+        {
+          "fields": [
+            {
+              "integer": true,
+              "label": "Floors",
+              "max": 120,
+              "min": 1,
+              "name": "floors",
+              "required": true,
+              "type": "number"
+            }
+          ],
+          "title": "The tower",
+          "when": {
+            "field": "kind",
+            "is": "tower"
+          }
+        },
+        {
+          "fields": [
+            {
+              "countries": [
+                "US"
+              ],
+              "label": "Site",
+              "name": "site",
+              "type": "address"
+            },
+            {
+              "label": "Team",
+              "max": 3,
+              "name": "team",
+              "type": "people"
+            },
+            {
+              "caller_role": "viewer",
+              "label": "Put it in",
+              "name": "home",
+              "type": "folder"
+            },
+            {
+              "label": "Needed by",
+              "max": "today+90",
+              "min": "today",
+              "name": "due",
+              "type": "date"
+            },
+            {
+              "label": "Labels",
+              "max": 2,
+              "name": "labels",
+              "prefix": "doc.kind",
+              "type": "tags"
+            }
+          ],
+          "title": "Where and who"
+        }
+      ],
+      "title": "New project"
+    }
+  ]
+}

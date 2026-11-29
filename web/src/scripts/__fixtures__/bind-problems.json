@@ -1,0 +1,11 @@
+{
+  "error": "forbidden",
+  "message": "you can't grant this script's rights on this folder: actions.call (binding): nowhere:scripts/nowhere.lua#go is not bound here or above",
+  "problems": [
+    {
+      "reason": "nowhere:scripts/nowhere.lua#go is not bound here or above",
+      "right": "actions.call",
+      "scope": "binding"
+    }
+  ]
+}

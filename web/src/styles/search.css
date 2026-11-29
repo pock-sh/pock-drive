@@ -1,0 +1,280 @@
+/* The top bar's search dropdown, grouped (components/SearchBox.tsx).
+   Builds on the .sq rules in app.css; colours are tokens, so light and dark
+   both follow tokens.css. */
+
+.sq-v2 .sq-list {
+  gap: 2px;
+}
+.sq-group {
+  display: grid;
+  gap: 1px;
+}
+.sq-group + .sq-group {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+.sq-group .sq-head {
+  padding: 4px 10px 2px;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.sq-v2 .sq-row {
+  min-height: 40px;
+}
+.sq-v2 .sq-hit {
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.sq-v2 .sq-hit > svg,
+.sq-v2 .sq-hit > .sq-thumb {
+  margin-top: 1px;
+}
+.sq-v2 .sq-thumb {
+  width: 28px;
+  height: 28px;
+}
+/* Icon rows line up with thumbnail rows. */
+.sq-ico {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-3);
+}
+/* A result's name and its badges side by side; the name itself is one text
+   box, so highlights don't open gaps and a long name ends in "…". */
+.sq-v2 .sq-hit .sq-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sq-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sq-badge {
+  display: inline-flex;
+  flex: none;
+  color: var(--ink-3);
+}
+.sq-snip {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin: 1px 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.sq-snip mark {
+  border-radius: 2px;
+  background: var(--accent-wash-strong);
+  color: inherit;
+}
+/* On the chosen row's wash: --sheet vanished into it in dark mode. */
+.sq-row.is-active .sq-snip mark,
+.sq-row.is-active .sq-name mark {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.sq-group-all .sq-all {
+  margin-top: 0;
+  border-top: 0;
+}
+.sq-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px 4px 10px;
+}
+.sq-tools-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.sq-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sq-tool:hover {
+  background: var(--sheet-3);
+  color: var(--ink);
+}
+.sq-tool:focus-visible,
+.sq-v2 .sq-chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.sq-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.sq-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  padding: 6px 10px 2px;
+  border-top: 1px solid var(--rule);
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.sq-foot .kbd {
+  margin-right: 3px;
+}
+
+/* No hover, no keyboard hints (phones and tablets); the × on a recent search is always there. */
+@media (hover: none) {
+  .sq-foot {
+    display: none;
+  }
+  .sq-row .sq-remove {
+    visibility: visible;
+  }
+}
+
+/* Touch: the 22px × gets a 44px hit area, drawn the same size. */
+@media (pointer: coarse) {
+  .sq-remove {
+    position: relative;
+  }
+  .sq-remove::after {
+    content: '';
+    position: absolute;
+    inset: -11px;
+  }
+}
+
+/* Phone width: the dropdown spans the screen under the top bar. */
+@media (max-width: 640px) {
+  .sq-v2 {
+    position: fixed;
+    top: calc(var(--topbar-h, 56px) + 4px);
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    max-height: calc(100vh - var(--topbar-h, 56px) - 16px);
+    max-height: calc(100dvh - var(--topbar-h, 56px) - 16px - env(safe-area-inset-bottom, 0px));
+  }
+  .sq-v2 .sq-row {
+    min-height: 44px;
+  }
+  .sq-foot,
+  .sq-tools-note {
+    display: none;
+  }
+  /* "Clear everything you opened?" must still be asked. */
+  .sq-tools-note.sq-tools-ask {
+    display: inline;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sq-v2 {
+    animation: none;
+  }
+}
+
+/* The results page's Folders group (components/FolderResults.tsx). */
+.folder-results {
+  padding: 4px 16px 8px;
+}
+.folder-results-h {
+  margin: 6px 16px 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.folder-results .folder-results-h {
+  margin: 6px 0 6px;
+}
+.folder-results-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  background: var(--sheet);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.folder-result:hover {
+  border-color: var(--rule-strong);
+  background: var(--sheet-2);
+}
+.folder-result:focus-visible,
+.folder-results-more:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.folder-result-text {
+  display: grid;
+  min-width: 0;
+}
+.folder-result-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  font-weight: 560;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folder-result-name mark {
+  border-radius: 2px;
+  background: var(--accent-wash-strong);
+  color: inherit;
+}
+.folder-result-path {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folder-results-more {
+  margin-top: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-size: 13px;
+  cursor: pointer;
+}

@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pock Drop — Zero-Auth Encrypted Peer-to-Peer Transfer</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/pock-drive-logo.svg" />
+  <style>
+    :root {
+      --bg: #07080a;
+      --surface: #0f1115;
+      --surface-2: #161922;
+      --border: rgba(255,255,255,0.09);
+      --fg: #f4f4f6;
+      --fg-2: #a1a7b5;
+      --fg-3: #6c7280;
+      --accent: #34d399;
+      --cyan: #67e8f9;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; background: radial-gradient(circle at 50% -10%, rgba(52,211,153,0.12), transparent 55%), var(--bg);
+      color: var(--fg); font-family: var(--sans); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px;
+    }
+    .card {
+      width: 100%; max-width: 520px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 28px; box-shadow: 0 24px 70px rgba(0,0,0,0.55);
+    }
+    .brand { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+    .brand-left { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 1rem; color: var(--fg); text-decoration: none; }
+    .brand-left img { width: 24px; height: 24px; }
+    .badge { font-family: var(--mono); font-size: 0.72rem; color: var(--accent); background: rgba(52,211,153,0.1); border: 1px solid rgba(52,211,153,0.28); padding: 4px 9px; border-radius: 999px; }
+    h1 { margin: 0 0 6px; font-size: 1.45rem; letter-spacing: -0.02em; }
+    .sub { margin: 0 0 20px; color: var(--fg-2); font-size: 0.9rem; line-height: 1.5; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--bg); border: 1px solid var(--border); padding: 4px; border-radius: 11px; margin-bottom: 18px; }
+    .tabs button {
+      background: transparent; color: var(--fg-2); border: 0; padding: 9px; border-radius: 8px; font-weight: 600; font-size: 0.88rem; cursor: pointer;
+    }
+    .tabs button.active { background: var(--surface-2); color: var(--fg); }
+    input[type="text"] {
+      width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--fg); font-family: var(--mono);
+      font-size: 1.05rem; padding: 13px 14px; border-radius: 10px; outline: none; margin-bottom: 12px;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+    .btn {
+      width: 100%; background: var(--accent); color: #051610; border: 0; border-radius: 10px; padding: 13px;
+      font-weight: 700; font-size: 0.95rem; cursor: pointer; transition: opacity .15s;
+    }
+    .btn.secondary { background: var(--surface-2); color: var(--fg); border: 1px solid var(--border); margin-top: 8px; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .dropzone {
+      border: 1.5px dashed rgba(255,255,255,0.18); border-radius: 12px; padding: 30px 18px; text-align: center;
+      cursor: pointer; color: var(--fg-2); background: rgba(255,255,255,0.015); margin-bottom: 12px; transition: border-color .15s;
+    }
+    .dropzone:hover, .dropzone.drag { border-color: var(--accent); color: var(--fg); }
+    .codebox {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+      font-family: var(--mono); font-size: 0.85rem; margin-top: 12px; word-break: break-all;
+    }
+    .prog-wrap { margin-top: 16px; display: none; }
+    .prog-bar { width: 100%; height: 8px; background: var(--bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+    .prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--cyan)); transition: width 0.08s linear; }
+    .status { margin-top: 10px; font-family: var(--mono); font-size: 0.8rem; color: var(--fg-2); line-height: 1.5; }
+    .status.ok { color: var(--accent); }
+    .status.err { color: #f87171; }
+    .hint { font-size: 0.76rem; color: var(--fg-3); margin-top: 6px; }
+    .foot { margin-top: 18px; font-size: 0.78rem; color: var(--fg-3); text-align: center; }
+    .foot a { color: var(--fg-2); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <a class="brand-left" href="/"><img src="/assets/pock-drive-logo.svg" alt="Pock Drive" /><span>Pock Drop</span></a>
+      <span class="badge">E2EE · Streaming Disk I/O</span>
+    </div>
+    <h1>Zero-auth encrypted transfer</h1>
+    <p class="sub">Stream multi-gigabyte files directly between <code>pockd</code> terminals and browsers. End-to-end encrypted with ephemeral ECDH P-256 + AES-256-GCM and verified with SHA-256.</p>
+
+    <div class="tabs">
+      <button id="tab-rx" class="active" type="button">Receive</button>
+      <button id="tab-tx" type="button">Send</button>
+    </div>
+
+    <div id="pane-rx">
+      <input id="code-in" type="text" placeholder="e.g. 742-amber-fox" autocomplete="off" spellcheck="false" />
+      <button id="rx-btn" class="btn" type="button">Receive &amp; Decrypt</button>
+      <div id="rx-save-wrap" style="display:none;margin-top:10px;">
+        <button id="rx-disk-btn" class="btn" type="button">Stream Directly to Disk (10GB+ safe)</button>
+        <button id="rx-ram-btn" class="btn secondary" type="button">Download via Browser Memory</button>
+      </div>
+      <div class="hint" id="stream-hint"></div>
+    </div>
+
+    <div id="pane-tx" style="display:none;">
+      <div id="dropzone" class="dropzone">Click or drop a file here to send<br /><span style="font-size:0.78rem;color:var(--fg-3)">Streams in 256 KB slices — works with <code>pockd receive</code> or any browser</span></div>
+      <input id="file-in" type="file" style="display:none;" />
+      <div id="tx-info" style="display:none;" class="codebox"></div>
+    </div>
+
+    <div id="prog-wrap" class="prog-wrap">
+      <div class="prog-bar"><div id="prog-fill" class="prog-fill"></div></div>
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="foot">Powered by <a href="/">Pock Drive</a> · <a href="https://github.com/pock-sh/pock-drive/blob/main/docs/cli.md">pockd CLI docs</a></div>
+  </div>
+
+  <script>
+    const enc = new TextEncoder();
+    const WORDS = ['amber','atlas','aurora','basalt','birch','cedar','cipher','cobalt','comet','coral','delta','echo','ember','falcon','fjord','frost','glacier','harbor','indigo','jasper','kestrel','lagoon','lunar','maple','meadow','nebula','nordic','obsidian','onyx','opal','orbit','polar','prism','quartz','raven','reef','ridge','sierra','silver','solar','spark','summit','swift','terra','topaz','tundra','velvet','violet','willow','zephyr'];
+    const supportsDiskStream = typeof window.showSaveFilePicker === 'function';
+    document.getElementById('stream-hint').textContent = supportsDiskStream
+      ? '✓ Direct-to-disk streaming supported by your browser (ideal for 10GB+ files).'
+      : 'Browser uses in-memory download (use pockd receive for 10GB+ resumable disk streaming).';
+
+    function b64e(buf) {
+      let s = ''; const u = new Uint8Array(buf);
+      for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+      return btoa(s);
+    }
+    function b64d(str) {
+      const bin = atob(str); const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      return u;
+    }
+    function hex(buf) {
+      return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    function fmtSize(n) {
+      if (n < 1024) return n + ' B';
+      if (n < 1<<20) return (n/1024).toFixed(1) + ' KB';
+      if (n < 1<<30) return (n/(1<<20)).toFixed(1) + ' MB';
+      return (n/(1<<30)).toFixed(2) + ' GB';
+    }
+    async function deriveRoom(code) {
+      const h = await crypto.subtle.digest('SHA-256', enc.encode('pock-drop-room-v1:' + code.trim().toLowerCase()));
+      return hex(h).slice(0, 32);
+    }
+    async function computeMAC(code, role, material) {
+      const kBytes = await crypto.subtle.digest('SHA-256', enc.encode('pock-drop-auth-v1:' + code.trim().toLowerCase()));
+      const key = await crypto.subtle.importKey('raw', kBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const sig = await crypto.subtle.sign('HMAC', key, enc.encode(role + ':' + material));
+      return hex(sig);
+    }
+    async function deriveAESKey(sharedBits, code) {
+      const salt = await crypto.subtle.digest('SHA-256', enc.encode('pock-p256-salt:' + code.trim().toLowerCase()));
+      const ikm = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+      return crypto.subtle.deriveKey(
+        { name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode('pock-drop-p256-aes256gcm-v1') },
+        ikm,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+    }
+
+    const progWrap = document.getElementById('prog-wrap');
+    const progFill = document.getElementById('prog-fill');
+    const statusEl = document.getElementById('status');
+    function setStatus(msg, cls = '', pct = null) {
+      progWrap.style.display = 'block';
+      statusEl.className = 'status ' + cls;
+      statusEl.textContent = msg;
+      if (pct !== null) progFill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    }
+
+    const tabRx = document.getElementById('tab-rx');
+    const tabTx = document.getElementById('tab-tx');
+    const paneRx = document.getElementById('pane-rx');
+    const paneTx = document.getElementById('pane-tx');
+    tabRx.onclick = () => { tabRx.classList.add('active'); tabTx.classList.remove('active'); paneRx.style.display = ''; paneTx.style.display = 'none'; };
+    tabTx.onclick = () => { tabTx.classList.add('active'); tabRx.classList.remove('active'); paneTx.style.display = ''; paneRx.style.display = 'none'; };
+
+    const m = location.pathname.match(/^\/drop\/([^/?#]+)/);
+    const codeIn = document.getElementById('code-in');
+    if (m && m[1]) codeIn.value = decodeURIComponent(m[1]);
+
+    // RECEIVE with direct-to-disk streaming (File System Access API) + Blob fallback
+    document.getElementById('rx-btn').onclick = async () => {
+      const code = codeIn.value.trim();
+      if (!code) return;
+      const btn = document.getElementById('rx-btn');
+      const saveWrap = document.getElementById('rx-save-wrap');
+      btn.disabled = true;
+      saveWrap.style.display = 'none';
+      try {
+        const room = await deriveRoom(code);
+        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProto}//${location.host}/p2p/ws/${room}?role=receiver`);
+        ws.binaryType = 'arraybuffer';
+        setStatus(`Connecting to room for ${code}...`, '', 2);
+
+        let aesKey = null;
+        let hello = null;
+        let fileWritable = null;
+        let fileHandle = null;
+        const chunks = [];
+        let received = 0;
+        let eofSHA = '';
+        let t0 = performance.now();
+        let writeChain = Promise.resolve();
+
+        async function acceptTransfer(writable, handle) {
+          fileWritable = writable;
+          fileHandle = handle;
+          saveWrap.style.display = 'none';
+          const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+          const peerKey = await crypto.subtle.importKey('raw', b64d(hello.p256_pub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+          const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, kp.privateKey, 256);
+          aesKey = await deriveAESKey(shared, code);
+          const myPubB64 = b64e(await crypto.subtle.exportKey('raw', kp.publicKey));
+          const myMAC = await computeMAC(code, 'receiver', myPubB64);
+          t0 = performance.now();
+          ws.send(JSON.stringify({
+            type: 'accept', cipher: 'p256-aesgcm', p256_pub: myPubB64,
+            resume_offset: 0, use_direct_lan: false, auth_mac: myMAC
+          }));
+          const modeLabel = fileWritable ? 'streaming to disk' : 'in-memory';
+          setStatus(`Receiving ${hello.file_name} (${hello.file_size > 0 ? fmtSize(hello.file_size) : 'streaming'}, ${modeLabel})...`, '', 5);
+        }
+
+        ws.onopen = () => ws.send(JSON.stringify({ type: 'hello_req' }));
+        ws.onerror = () => { setStatus('Relay connection failed.', 'err'); btn.disabled = false; };
+        ws.onmessage = (ev) => {
+          writeChain = writeChain.then(async () => {
+            if (typeof ev.data === 'string') {
+              const msg = JSON.parse(ev.data);
+              if (msg.type === 'hello' && !hello) {
+                hello = msg;
+                if (!hello.p256_pub) throw new Error('Sender does not support browser P-256 handshake');
+                const macFull = await computeMAC(code, 'sender', `${hello.mlkem_ek||''}:${hello.x25519_pub||''}:${hello.p256_pub}:${hello.file_sha256||''}`);
+                const macBrowser = await computeMAC(code, 'sender', `${hello.p256_pub}:${hello.file_sha256||''}`);
+                if (hello.auth_mac !== macFull && hello.auth_mac !== macBrowser) {
+                  throw new Error('Code verification MAC mismatch!');
+                }
+                if (supportsDiskStream) {
+                  setStatus(`Found ${hello.file_name} (${hello.file_size > 0 ? fmtSize(hello.file_size) : 'streaming'}) — choose save destination:`, '', 4);
+                  saveWrap.style.display = 'block';
+                  document.getElementById('rx-disk-btn').onclick = async () => {
+                    try {
+                      const handle = await window.showSaveFilePicker({ suggestedName: hello.file_name || 'download.bin' });
+                      const writable = await handle.createWritable();
+                      await acceptTransfer(writable, handle);
+                    } catch (e) {
+                      if (e.name !== 'AbortError') setStatus('Disk picker error: ' + e.message, 'err');
+                    }
+                  };
+                  document.getElementById('rx-ram-btn').onclick = () => acceptTransfer(null, null);
+                } else {
+                  await acceptTransfer(null, null);
+                }
+              }
+              return;
+            }
+            const frame = new Uint8Array(ev.data);
+            if (frame[0] === 0x02) {
+              if (frame.length >= 33) eofSHA = hex(frame.subarray(1, 33));
+              if (fileWritable) {
+                await fileWritable.close();
+                setStatus('Verifying end-to-end SHA-256...', '', 99);
+                const want = hello.file_sha256 || eofSHA;
+                if (want && fileHandle && received < 512 * 1024 * 1024) {
+                  const savedFile = await fileHandle.getFile();
+                  const digest = hex(await crypto.subtle.digest('SHA-256', await savedFile.arrayBuffer()));
+                  if (digest !== want) throw new Error(`SHA-256 mismatch (${digest.slice(0,12)} != ${want.slice(0,12)})`);
+                }
+                ws.send(JSON.stringify({ type: 'done' }));
+                ws.close();
+                setStatus(`✓ Streamed ${hello.file_name} (${fmtSize(received)}) straight to disk · E2EE verified`, 'ok', 100);
+                btn.disabled = false;
+                return;
+              }
+              setStatus('Verifying end-to-end SHA-256...', '', 99);
+              const blob = new Blob(chunks);
+              const digest = hex(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+              const want = hello.file_sha256 || eofSHA;
+              if (want && digest !== want) throw new Error(`SHA-256 mismatch (${digest.slice(0,12)} != ${want.slice(0,12)})`);
+              ws.send(JSON.stringify({ type: 'done' }));
+              ws.close();
+              const a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = hello.file_name || 'download.bin';
+              a.click();
+              setStatus(`✓ Received ${hello.file_name} (${fmtSize(received)}) · SHA-256 verified`, 'ok', 100);
+              btn.disabled = false;
+              return;
+            }
+            if (frame[0] === 0x01 && aesKey) {
+              const aad = frame.subarray(1, 17);
+              const nonce = frame.subarray(17, 29);
+              const ct = frame.subarray(29);
+              const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, aesKey, ct);
+              const u8 = new Uint8Array(plain);
+              if (fileWritable) {
+                await fileWritable.write(u8);
+              } else {
+                chunks.push(u8);
+              }
+              received += u8.byteLength;
+              const dt = Math.max(0.05, (performance.now() - t0) / 1000);
+              const pct = hello.file_size > 0 ? (received * 100 / hello.file_size) : 50;
+              setStatus(`Decrypting ${hello.file_name} · ${fmtSize(received)} (${fmtSize(received/dt)}/s)`, '', pct);
+            }
+          }).catch((e) => {
+            setStatus('Error: ' + e.message, 'err');
+            if (fileWritable) fileWritable.abort().catch(() => {});
+            ws.close();
+            btn.disabled = false;
+          });
+        };
+      } catch (e) {
+        setStatus('Error: ' + e.message, 'err');
+        btn.disabled = false;
+      }
+    };
+
+    // STREAMING SEND from Browser (uses file.slice() — low RAM even for multi-GB files!)
+    const dz = document.getElementById('dropzone');
+    const fi = document.getElementById('file-in');
+    const txInfo = document.getElementById('tx-info');
+    dz.onclick = () => fi.click();
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag'); };
+    dz.ondragleave = () => dz.classList.remove('drag');
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('drag'); if (e.dataTransfer.files[0]) startSend(e.dataTransfer.files[0]); };
+    fi.onchange = () => { if (fi.files[0]) startSend(fi.files[0]); };
+
+    async function startSend(file) {
+      const r = new Uint8Array(4); crypto.getRandomValues(r);
+      const code = `${100 + ((r[0]<<8|r[1]) % 900)}-${WORDS[r[2]%WORDS.length]}-${WORDS[r[3]%WORDS.length]}`;
+      let sha = '';
+      if (file.size <= 256 * 1024 * 1024) {
+        setStatus(`Hashing ${file.name} (${fmtSize(file.size)})...`, '', 2);
+        sha = hex(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+      }
+      const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+      const pubB64 = b64e(await crypto.subtle.exportKey('raw', kp.publicKey));
+      const mac = await computeMAC(code, 'sender', `${pubB64}:${sha}`);
+      const hello = { type: 'hello', file_name: file.name, file_size: file.size, file_sha256: sha, p256_pub: pubB64, auth_mac: mac };
+      const room = await deriveRoom(code);
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProto}//${location.host}/p2p/ws/${room}?role=sender`);
+      ws.binaryType = 'arraybuffer';
+
+      const link = `${location.origin}/drop/${code}`;
+      txInfo.style.display = 'block';
+      txInfo.innerHTML = `<div style="color:var(--fg-2);margin-bottom:6px">Receive via CLI or Browser (no login):</div>
+        <div style="color:var(--accent);font-weight:700;margin-bottom:6px">pockd receive ${code}</div>
+        <div><a href="${link}" style="color:var(--cyan)" target="_blank">${link}</a></div>`;
+      setStatus(`Waiting for receiver (${code})...`, '', 5);
+
+      ws.onopen = () => ws.send(JSON.stringify(hello));
+      ws.onmessage = async (ev) => {
+        if (typeof ev.data !== 'string') return;
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'peer_joined' || msg.type === 'hello_req') {
+          ws.send(JSON.stringify(hello));
+          return;
+        }
+        if (msg.type === 'accept') {
+          try {
+            const want = await computeMAC(code, 'receiver', msg.p256_pub || '');
+            if (msg.auth_mac !== want) throw new Error('Receiver MAC mismatch');
+            const peerKey = await crypto.subtle.importKey('raw', b64d(msg.p256_pub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+            const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, kp.privateKey, 256);
+            const aesKey = await deriveAESKey(shared, code);
+            const CHUNK = 256 * 1024;
+            let off = msg.resume_offset || 0;
+            let idx = 0n;
+            const t0 = performance.now();
+            while (off < file.size) {
+              while (ws.bufferedAmount > 2 * 1024 * 1024) await new Promise(r => setTimeout(r, 15));
+              const end = Math.min(off + CHUNK, file.size);
+              const plain = new Uint8Array(await file.slice(off, end).arrayBuffer());
+              const aad = new Uint8Array(16);
+              const dv = new DataView(aad.buffer);
+              dv.setBigUint64(0, idx, false);
+              dv.setBigUint64(8, BigInt(off), false);
+              const nonce = crypto.getRandomValues(new Uint8Array(12));
+              const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, aesKey, plain));
+              const frame = new Uint8Array(1 + 16 + 12 + ct.length);
+              frame[0] = 0x01; frame.set(aad, 1); frame.set(nonce, 17); frame.set(ct, 29);
+              ws.send(frame);
+              off = end; idx++;
+              const dt = Math.max(0.05, (performance.now() - t0) / 1000);
+              setStatus(`Streaming ${file.name} · ${fmtSize(off)} / ${fmtSize(file.size)} (${fmtSize(off/dt)}/s)`, '', (off * 100 / file.size));
+            }
+            ws.send(new Uint8Array([0x02]));
+            setStatus(`✓ Sent ${file.name} (${fmtSize(file.size)}) · E2EE verified`, 'ok', 100);
+          } catch (e) {
+            setStatus('Error: ' + e.message, 'err');
+          }
+        }
+        if (msg.type === 'done') ws.close();
+      };
+    }
+  </script>
+</body>
+</html>

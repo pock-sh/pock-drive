@@ -1,0 +1,47 @@
+[project]
+name = "drive-worker"
+version = "0.1.0"
+description = "pock-drive content worker: extraction, thumbnails and embeddings from the Postgres job queue"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "psycopg[binary]>=3.2,<4",
+    "minio>=7.2,<8",
+    "truststore>=0.10",
+    "httpx>=0.27,<1",
+    "prometheus-client>=0.20",
+    "pymupdf>=1.24",
+    "pillow>=10.4",
+    "python-docx>=1.1",
+    "openpyxl>=3.1",
+    "python-pptx>=1.0",
+    "ezdxf>=1.4",
+    "laspy>=2.5",
+    "lazrs>=0.6",
+    "pillow-heif>=0.18",
+    "rawpy>=0.22",
+    "wasmtime==50.0.1",
+]
+
+[project.scripts]
+drive-worker = "drive_worker.main:main"
+
+[project.optional-dependencies]
+aec = [
+    "ifcopenshell>=0.8.4",
+    "pye57>=0.4.13",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/drive_worker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

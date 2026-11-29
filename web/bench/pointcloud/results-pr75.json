@@ -1,0 +1,1149 @@
+{
+  "revision": "5b523de",
+  "rendering": "SwiftShader software; no hardware adapter used",
+  "typecheck": "passed",
+  "tests": {
+    "files": 59,
+    "tests": 586,
+    "seconds": 52.89,
+    "maxWorkers": 1
+  },
+  "build": {
+    "result": "passed",
+    "seconds": 94,
+    "warnings": [
+      "Existing large chunks",
+      "Optional disabled G-PCC URL absent"
+    ]
+  },
+  "smokes": [
+    {
+      "command": "npm --prefix web run bench:pointcloud -- --smoke --backend=webgpu",
+      "browser": "156.0.8078.4",
+      "flags": [
+        "--enable-unsafe-webgpu",
+        "--enable-precise-memory-info",
+        "--js-flags=--max-old-space-size=512",
+        "--use-angle=swiftshader",
+        "--use-webgpu-adapter=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--enable-features=Vulkan",
+        "--disable-vulkan-surface",
+        "--use-vulkan=swiftshader"
+      ],
+      "result": "passed",
+      "cases": [
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 539.5999999996275,
+          "completeMs": 953.5999999996275,
+          "bytesFetched": 45182,
+          "animationTicks": 18,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 2698.5,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 45182,
+            "requests": 18,
+            "ranged": 18,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.las",
+          "format": "las",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 1065,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 280.8999999994412,
+          "completeMs": 544.8999999994412,
+          "bytesFetched": 73595,
+          "animationTicks": 13,
+          "foregroundPixels": 2929,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 2153.199999999255,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 73595,
+            "requests": 7,
+            "ranged": 7,
+            "signed": 1
+          }
+        },
+        {
+          "name": "simple.laz",
+          "format": "laz",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 1065,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 353.20000000018626,
+          "completeMs": 575.6000000005588,
+          "bytesFetched": 37305,
+          "animationTicks": 13,
+          "foregroundPixels": 2929,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 2180,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 37305,
+            "requests": 15,
+            "ranged": 15,
+            "signed": 1
+          }
+        },
+        {
+          "name": "tinyCartesianFloatRgb.e57",
+          "format": "e57",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 2090,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 192.40000000037253,
+          "completeMs": 397.70000000018626,
+          "bytesFetched": 78944,
+          "animationTicks": 8,
+          "foregroundPixels": 4843,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 2050.9000000003725,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 78944,
+            "requests": 7,
+            "ranged": 7,
+            "signed": 1
+          }
+        },
+        {
+          "name": "simple_binary.ply",
+          "format": "ply",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 3,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 395.20000000018626,
+          "completeMs": 477.29999999981374,
+          "bytesFetched": 5980,
+          "animationTicks": 8,
+          "foregroundPixels": 10,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 1987.2000000001863,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 5980,
+            "requests": 44,
+            "ranged": 44,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.ply",
+          "format": "splat-ply",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 70.09999999962747,
+          "completeMs": 250.8999999994412,
+          "bytesFetched": 856,
+          "animationTicks": 5,
+          "foregroundPixels": 33904,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 1815.0999999996275,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 856,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.splat",
+          "format": "splat-splat",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 138.09999999962747,
+          "completeMs": 327,
+          "bytesFetched": 128,
+          "animationTicks": 5,
+          "foregroundPixels": 33862,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 1978.0999999996275,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 128,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.spz",
+          "format": "splat-spz",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 109.19999999925494,
+          "completeMs": 200,
+          "bytesFetched": 116,
+          "animationTicks": 5,
+          "foregroundPixels": 33801,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 1747,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 116,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.ksplat",
+          "format": "splat-ksplat",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 100.70000000018626,
+          "completeMs": 199.5,
+          "bytesFetched": 10416,
+          "animationTicks": 5,
+          "foregroundPixels": 33862,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 1782.5,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 10416,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        }
+      ]
+    },
+    {
+      "command": "npm --prefix web run bench:pointcloud -- --io-smoke --backend=webgpu",
+      "browser": "156.0.8078.4",
+      "flags": [
+        "--enable-unsafe-webgpu",
+        "--enable-precise-memory-info",
+        "--js-flags=--max-old-space-size=512",
+        "--use-angle=swiftshader",
+        "--use-webgpu-adapter=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--enable-features=Vulkan",
+        "--disable-vulkan-surface",
+        "--use-vulkan=swiftshader"
+      ],
+      "result": "passed",
+      "cases": [
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 452.70000000018626,
+          "completeMs": 875.8999999994412,
+          "bytesFetched": 45182,
+          "animationTicks": 17,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 2632.0999999996275,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 45182,
+            "requests": 18,
+            "ranged": 18,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "range-unverified",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 441.5,
+          "completeMs": 857.2000000001863,
+          "bytesFetched": 45182,
+          "animationTicks": 18,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 2461.2999999998137,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 45182,
+            "requests": 18,
+            "ranged": 18,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "google",
+            "architecture": "swiftshader",
+            "device": "",
+            "description": "",
+            "isFallbackAdapter": true
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 359.5,
+          "completeMs": 749.5999999996275,
+          "bytesFetched": 33684,
+          "animationTicks": 16,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "deviceLostAfterUnmount": {
+            "reason": "destroyed",
+            "message": "Device was destroyed.",
+            "atMs": 2352.7999999998137,
+            "afterDispose": true
+          },
+          "serverAtComplete": {
+            "bytes": 67368,
+            "requests": 2,
+            "ranged": 0,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.copc.laz",
+          "rangeMode": "refused",
+          "path": "failed",
+          "pointBudget": 3000000,
+          "bytesFetched": 0,
+          "failure": {
+            "stage": "pointcloud",
+            "code": "pointcloud.open",
+            "message": "This server can\u2019t stream it yet; it\u2019s 500 MB, over this device\u2019s 384 MB preview budget."
+          },
+          "serverAtComplete": {
+            "bytes": 33684,
+            "requests": 1,
+            "ranged": 0,
+            "signed": 1
+          }
+        }
+      ]
+    },
+    {
+      "command": "npm --prefix web run bench:pointcloud -- --smoke --backend=webgl2",
+      "browser": "156.0.8078.4",
+      "flags": [
+        "--enable-unsafe-webgpu",
+        "--enable-precise-memory-info",
+        "--js-flags=--max-old-space-size=512",
+        "--use-angle=swiftshader",
+        "--use-webgpu-adapter=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--enable-features=Vulkan",
+        "--disable-vulkan-surface",
+        "--use-vulkan=swiftshader"
+      ],
+      "result": "passed",
+      "cases": [
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 243.6000000005588,
+          "completeMs": 432.1000000005588,
+          "bytesFetched": 45182,
+          "animationTicks": 17,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 45182,
+            "requests": 18,
+            "ranged": 18,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.las",
+          "format": "las",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 1065,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 237.20000000018626,
+          "completeMs": 364.3999999994412,
+          "bytesFetched": 73595,
+          "animationTicks": 13,
+          "foregroundPixels": 2932,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 73595,
+            "requests": 7,
+            "ranged": 7,
+            "signed": 1
+          }
+        },
+        {
+          "name": "simple.laz",
+          "format": "laz",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 1065,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 373.8999999994412,
+          "completeMs": 525.8999999994412,
+          "bytesFetched": 37305,
+          "animationTicks": 14,
+          "foregroundPixels": 2932,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 37305,
+            "requests": 15,
+            "ranged": 15,
+            "signed": 1
+          }
+        },
+        {
+          "name": "tinyCartesianFloatRgb.e57",
+          "format": "e57",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 2090,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 191.79999999981374,
+          "completeMs": 245.79999999981374,
+          "bytesFetched": 78944,
+          "animationTicks": 8,
+          "foregroundPixels": 4841,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 78944,
+            "requests": 7,
+            "ranged": 7,
+            "signed": 1
+          }
+        },
+        {
+          "name": "simple_binary.ply",
+          "format": "ply",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 3,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 382,
+          "completeMs": 439.20000000018626,
+          "bytesFetched": 5980,
+          "animationTicks": 8,
+          "foregroundPixels": 10,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 5980,
+            "requests": 44,
+            "ranged": 44,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.ply",
+          "format": "splat-ply",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 168.59999999962747,
+          "completeMs": 216.29999999981374,
+          "bytesFetched": 856,
+          "animationTicks": 5,
+          "foregroundPixels": 33904,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "serverAtComplete": {
+            "bytes": 856,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.splat",
+          "format": "splat-splat",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 135.09999999962747,
+          "completeMs": 179.29999999981374,
+          "bytesFetched": 128,
+          "animationTicks": 5,
+          "foregroundPixels": 33862,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "serverAtComplete": {
+            "bytes": 128,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.spz",
+          "format": "splat-spz",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 187.69999999925494,
+          "completeMs": 231.5,
+          "bytesFetched": 116,
+          "animationTicks": 5,
+          "foregroundPixels": 33801,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "serverAtComplete": {
+            "bytes": 116,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        },
+        {
+          "name": "fixture.ksplat",
+          "format": "splat-ksplat",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 2,
+          "pointBudget": 250000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 151.59999999962747,
+          "completeMs": 195.8999999994412,
+          "bytesFetched": 10416,
+          "animationTicks": 5,
+          "foregroundPixels": 33862,
+          "beforeUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "afterUnmount": {
+            "created": 0,
+            "live": 0,
+            "terminated": 0
+          },
+          "serverAtComplete": {
+            "bytes": 10416,
+            "requests": 2,
+            "ranged": 1,
+            "signed": 1
+          }
+        }
+      ]
+    },
+    {
+      "command": "npm --prefix web run bench:pointcloud -- --io-smoke --backend=webgl2",
+      "browser": "156.0.8078.4",
+      "flags": [
+        "--enable-unsafe-webgpu",
+        "--enable-precise-memory-info",
+        "--js-flags=--max-old-space-size=512",
+        "--use-angle=swiftshader",
+        "--use-webgpu-adapter=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--enable-features=Vulkan",
+        "--disable-vulkan-surface",
+        "--use-vulkan=swiftshader"
+      ],
+      "result": "passed",
+      "cases": [
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "range",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 277.20000000018626,
+          "completeMs": 475.09999999962747,
+          "bytesFetched": 45182,
+          "animationTicks": 17,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 45182,
+            "requests": 18,
+            "ranged": 18,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "range-unverified",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 248,
+          "completeMs": 448.90000000037253,
+          "bytesFetched": 45182,
+          "animationTicks": 17,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 45182,
+            "requests": 18,
+            "ranged": 18,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.copc.laz",
+          "format": "copc",
+          "rangeMode": "whole",
+          "path": "native",
+          "points": 153,
+          "pointBudget": 3000000,
+          "adapter": {
+            "vendor": "Google Inc. (Google)",
+            "description": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "viewport": {
+            "width": 884,
+            "height": 455,
+            "pixelRatio": 1
+          },
+          "firstPointsMs": 135.80000000074506,
+          "completeMs": 328,
+          "bytesFetched": 33684,
+          "animationTicks": 16,
+          "foregroundPixels": 474,
+          "beforeUnmount": {
+            "created": 2,
+            "live": 1,
+            "terminated": 1
+          },
+          "afterUnmount": {
+            "created": 2,
+            "live": 0,
+            "terminated": 2
+          },
+          "serverAtComplete": {
+            "bytes": 67368,
+            "requests": 2,
+            "ranged": 0,
+            "signed": 1
+          }
+        },
+        {
+          "name": "1.2-with-color.copc.laz",
+          "rangeMode": "refused",
+          "path": "failed",
+          "pointBudget": 3000000,
+          "bytesFetched": 0,
+          "failure": {
+            "stage": "pointcloud",
+            "code": "pointcloud.open",
+            "message": "This server can\u2019t stream it yet; it\u2019s 500 MB, over this device\u2019s 384 MB preview budget."
+          },
+          "serverAtComplete": {
+            "bytes": 33684,
+            "requests": 1,
+            "ranged": 0,
+            "signed": 1
+          }
+        }
+      ]
+    }
+  ]
+}

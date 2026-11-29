@@ -1,0 +1,9 @@
+{
+  "note": "Synthetic example of the judgements format (internal/searcheval). Real judgements name real files: keep them out of git. Grades: 3 the answer, 2 clearly relevant, 1 related; a query with no relevant files should find nothing.",
+  "queries": [
+    {"q": "fire engineering report", "source": "label", "relevant": {"Fire Engineering Report L3.pdf": 3, "Architectural specification rev A.pdf": 1}},
+    {"q": "drone footage of the site", "source": "log", "relevant": {"site-flyover-2026-03.mp4": 3, "Site photos": 1}, "note": "searched 4 times; the user then played site-flyover-2026-03.mp4"},
+    {"q": "lease schedul", "source": "label", "relevant": {"Lease schedule 120 Collins.xlsx": 3}, "note": "typo"},
+    {"q": "hiking trails in tasmania", "source": "label", "note": "nothing in the drive answers it"}
+  ]
+}

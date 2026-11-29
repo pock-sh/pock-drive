@@ -1,0 +1,42 @@
+{
+  "items": [
+    {
+      "address": {
+        "country": "US",
+        "line1": "200 Park Avenue",
+        "locality": "New York",
+        "postcode": "10166",
+        "region": "New York"
+      },
+      "bbox": [
+        40.7531,
+        -73.9769,
+        40.7541,
+        -73.9759
+      ],
+      "label": "Avengers Tower, 200 Park Avenue, New York",
+      "lat": 40.7536,
+      "lon": -73.9764
+    }
+  ],
+  "results": [
+    {
+      "address": {
+        "country": "US",
+        "line1": "200 Park Avenue",
+        "locality": "New York",
+        "postcode": "10166",
+        "region": "New York"
+      },
+      "bbox": [
+        40.7531,
+        -73.9769,
+        40.7541,
+        -73.9759
+      ],
+      "label": "Avengers Tower, 200 Park Avenue, New York",
+      "lat": 40.7536,
+      "lon": -73.9764
+    }
+  ]
+}

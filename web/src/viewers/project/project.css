@@ -1,0 +1,557 @@
+/* The project page (web/src/viewers/project): a project database shown as the
+   project. Tokens only (styles/tokens.css), so light and dark follow the app.
+
+   The page is its own scroll box inside the preview stage. Its sections never
+   shrink (flex: none): a column flexbox that scrolls would otherwise squeeze
+   them to nothing and draw one over the next. Widths follow the page itself
+   (container queries), so the preview's details panel narrows it like a phone. */
+
+.project-page {
+  container: project-page / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 4px 32px;
+  color: var(--ink);
+}
+.project-page > * {
+  flex: none;
+}
+
+/* ---------- Head: name, address, facts, tools ---------- */
+
+.project-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.project-title {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.project-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.project-address {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.project-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.project-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.project-tags li {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--sheet-3);
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.project-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.project-description {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--ink-2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.project-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-m);
+  background: var(--info-wash);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* ---------- The four counts ---------- */
+
+.project-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.project-stat {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+.project-stat dt {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.project-stat dd {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 560;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.project-stat dd .project-muted {
+  font-size: 13px;
+  font-weight: 400;
+}
+.project-muted {
+  color: var(--ink-3);
+}
+.project-empty {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+
+/* ---------- The building: floors beside the overview model ---------- */
+
+.project-building {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.project-floors,
+.project-model-col,
+.project-section {
+  min-width: 0;
+}
+.project-model-col {
+  display: flex;
+  flex-direction: column;
+}
+.project-floors h3,
+.project-model-col h3,
+.project-section h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 620;
+  line-height: 20px;
+}
+.project-floors h4 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.project-floor-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(56vh, 520px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow-sheet);
+  background: var(--sheet);
+}
+.project-floor-list button {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.project-floor-list li:last-child button {
+  border-bottom: 0;
+}
+.project-floor-list button:hover {
+  background: var(--sheet-2);
+}
+.project-floor-list button[aria-pressed='true'] {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.project-floor-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-floor-list .project-muted {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.project-page button:focus-visible,
+.project-page a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.project-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.project-chips button {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.project-chips button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+.project-clear {
+  margin-top: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.project-band {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.project-model {
+  display: grid;
+  min-width: 0;
+  height: clamp(320px, 52vh, 560px);
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  box-shadow: var(--shadow-sheet);
+  overflow: hidden;
+}
+/* No model: a quiet panel as tall as the floors beside it, not half a screen of nothing. */
+.project-model.is-empty {
+  flex: 1;
+  height: auto;
+  min-height: 180px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.project-model > .viewer-problem {
+  align-self: center;
+  justify-self: center;
+  max-width: 46ch;
+  margin: 16px;
+}
+.project-model-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  color: var(--ink-2);
+  text-align: center;
+}
+.project-model-empty .empty-mark {
+  margin-bottom: 4px;
+}
+.project-model-empty strong {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+}
+.project-model-empty p {
+  max-width: 44ch;
+  margin: 0;
+  font-size: 13px;
+}
+.project-model-view {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.project-model-view > .project-note {
+  margin: 8px;
+}
+/* The drive's 3D viewer fills the panel (the preview dialog's own sizing is for a file shown alone). */
+.project-page .project-model-view > .preview.is-large {
+  grid-row: 2;
+  height: auto;
+  min-height: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.project-page .project-model-view .viewer {
+  min-height: 0;
+}
+
+/* ---------- Deliverables ---------- */
+
+.project-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.project-section-head h3 {
+  margin: 0;
+}
+.project-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.project-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--r-m);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+  overflow: hidden;
+}
+.project-card-picture {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  background: var(--sheet-2);
+  color: var(--ink-3);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+a.project-card-picture:hover {
+  background: var(--sheet-3);
+}
+.project-card-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.project-card-none {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+}
+.project-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 12px;
+  font-size: 13px;
+}
+.project-card-body strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.project-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.project-card-badges .badge {
+  margin-left: 0;
+}
+
+/* ---------- References and recent changes ---------- */
+
+.project-refs,
+.project-changes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--r-m);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+.project-refs li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.project-refs li:last-child,
+.project-changes li:last-child {
+  border-bottom: 0;
+}
+.project-refs li.is-unavailable .project-ref-text > span:first-child {
+  color: var(--ink-2);
+}
+.project-ref-thumb {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 32px;
+  border-radius: var(--r-s);
+  background: var(--sheet-2);
+  color: var(--ink-3);
+  overflow: hidden;
+}
+.project-ref-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.project-ref-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.project-ref-text .project-muted {
+  font-size: 12px;
+}
+.project-ref-where .badge {
+  margin-left: 0;
+}
+.project-changes li {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.project-change-what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-changes time {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.project-rev {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Loading ---------- */
+
+.project-skel-line {
+  width: 40%;
+  height: 14px;
+  margin-top: 10px;
+}
+.project-skel-stat {
+  height: 62px;
+  border-radius: var(--r-m);
+}
+.project-skel-block {
+  height: clamp(320px, 52vh, 560px);
+}
+
+/* ---------- Narrow: the details panel open on a laptop, a tablet, a phone ---------- */
+
+@container project-page (max-width: 760px) {
+  .project-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container project-page (max-width: 640px) {
+  .project-name {
+    font-size: 23px;
+  }
+  .project-building {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .project-model-col.has-model {
+    order: -1;
+  }
+  .project-model {
+    height: clamp(240px, 46vh, 420px);
+  }
+  .project-model.is-empty {
+    min-height: 0;
+  }
+  .project-model-empty {
+    padding: 18px;
+  }
+  /* One scroll on a phone: the page, not a list inside it. */
+  .project-floor-list {
+    max-height: none;
+  }
+  .project-refs li {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+  .project-ref-thumb {
+    width: 32px;
+    height: 28px;
+  }
+  .project-ref-where {
+    grid-column: 2;
+  }
+  .project-changes li {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+  .project-changes time {
+    grid-column: 2;
+  }
+  .project-cards {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+}
+/* Touch: bigger targets. */
+@media (pointer: coarse), (max-width: 720px) {
+  .project-floor-list button,
+  .project-chips button {
+    min-height: 44px;
+  }
+}

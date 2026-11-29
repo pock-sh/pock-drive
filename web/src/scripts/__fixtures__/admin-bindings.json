@@ -1,0 +1,55 @@
+{
+  "bindings": [
+    {
+      "actions": [],
+      "bound_with_override": false,
+      "created_at": "2026-01-01T00:00:00Z",
+      "created_by": "00000000-0000-4000-8000-000000000011",
+      "folder": {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "name": "Avengers Tower",
+        "uri": "https://127.0.0.1:53983/n/00000000-0000-4000-8000-000000000003"
+      },
+      "hooks": [
+        "folder.created"
+      ],
+      "id": "00000000-0000-4000-8000-000000000006",
+      "schedules": [
+        "tidy"
+      ],
+      "script": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "path": "scripts/watcher.lua",
+        "source": "watcher",
+        "title": "Watcher"
+      },
+      "state": "on",
+      "state_reason": null
+    },
+    {
+      "actions": [
+        "create",
+        "secret"
+      ],
+      "bound_with_override": false,
+      "created_at": "2026-01-01T00:00:00Z",
+      "created_by": "00000000-0000-4000-8000-000000000011",
+      "folder": {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "name": "Avengers Tower",
+        "uri": "https://127.0.0.1:53983/n/00000000-0000-4000-8000-000000000003"
+      },
+      "hooks": [],
+      "id": "00000000-0000-4000-8000-000000000012",
+      "schedules": [],
+      "script": {
+        "id": "00000000-0000-4000-8000-000000000013",
+        "path": "scripts/wizard.lua",
+        "source": "wizard",
+        "title": "New project"
+      },
+      "state": "on",
+      "state_reason": null
+    }
+  ]
+}

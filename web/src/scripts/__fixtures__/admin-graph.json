@@ -1,0 +1,50 @@
+{
+  "edges": [
+    {
+      "from": "event:folder.created",
+      "kind": "subscribes",
+      "to": "binding:00000000-0000-4000-8000-000000000006"
+    },
+    {
+      "from": "binding:00000000-0000-4000-8000-000000000006",
+      "kind": "writes",
+      "to": "event:folder.created"
+    },
+    {
+      "from": "binding:00000000-0000-4000-8000-000000000006",
+      "kind": "emits",
+      "to": "event:script.watcher.seen"
+    },
+    {
+      "from": "binding:00000000-0000-4000-8000-000000000012",
+      "kind": "writes",
+      "to": "event:folder.created"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "binding:00000000-0000-4000-8000-000000000006",
+      "kind": "binding",
+      "label": "watcher/scripts/watcher.lua on Avengers Tower",
+      "title": "Watcher"
+    },
+    {
+      "id": "binding:00000000-0000-4000-8000-000000000012",
+      "kind": "binding",
+      "label": "wizard/scripts/wizard.lua on Avengers Tower",
+      "title": "New project"
+    },
+    {
+      "id": "event:folder.created",
+      "kind": "event",
+      "label": "folder.created",
+      "title": ""
+    },
+    {
+      "id": "event:script.watcher.seen",
+      "kind": "event",
+      "label": "script.watcher.seen",
+      "title": ""
+    }
+  ]
+}

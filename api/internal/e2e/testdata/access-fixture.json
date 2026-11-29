@@ -1,0 +1,9 @@
+{
+  "_comment": "The people the end-to-end tests sign in as through the dev login. Staff are on pock.example (the harness's staff domain); the contractor is outside it.",
+  "people": [
+    { "subject": "dev:user:1", "email": "harrison@pock.example", "name": "Harrison (admin)", "is_staff": true, "base_role": "admin" },
+    { "subject": "dev:user:2", "email": "carl@pock.example", "name": "Carl (member)", "is_staff": true, "base_role": "member" },
+    { "subject": "dev:user:3", "email": "ben@pock.example", "name": "Ben (member)", "is_staff": true, "base_role": "member" },
+    { "subject": "dev:user:4", "email": "contractor@example.com", "name": "Casey Contractor (guest)", "is_staff": false, "base_role": "guest" }
+  ]
+}

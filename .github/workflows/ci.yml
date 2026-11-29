@@ -1,0 +1,102 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The release workflow runs these same jobs and publishes only if they pass.
+  workflow_call:
+
+jobs:
+  api-web:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: drive
+          POSTGRES_PASSWORD: drive-local
+          POSTGRES_DB: drive
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U drive -d drive"
+          --health-interval 3s --health-timeout 3s --health-retries 30
+      rustfs:
+        image: rustfs/rustfs:1.0.0-rc.4
+        env:
+          RUSTFS_VOLUMES: /data
+          RUSTFS_ADDRESS: 0.0.0.0:9000
+          RUSTFS_CONSOLE_ENABLE: "false"
+          RUSTFS_ACCESS_KEY: drive-local
+          RUSTFS_SECRET_KEY: drive-local-secret-change-me
+        ports: ["9000:9000"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+      - name: API vet & tests
+        working-directory: api
+        env:
+          CGO_ENABLED: "0"
+          DRIVE_TEST_DATABASE_URL: postgres://drive:drive-local@127.0.0.1:5432/drive?sslmode=disable
+          DRIVE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+        run: |
+          go vet ./...
+          go test -count=1 -timeout 30m ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web typecheck, tests & build
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run -s typecheck
+          npm test -- --run
+          npm run build
+
+  worker:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: drive
+          POSTGRES_PASSWORD: drive-local
+          POSTGRES_DB: drive
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U drive -d drive"
+          --health-interval 3s --health-timeout 3s --health-retries 30
+      rustfs:
+        image: rustfs/rustfs:1.0.0-rc.4
+        env:
+          RUSTFS_VOLUMES: /data
+          RUSTFS_ADDRESS: 0.0.0.0:9000
+          RUSTFS_CONSOLE_ENABLE: "false"
+          RUSTFS_ACCESS_KEY: drive-local
+          RUSTFS_SECRET_KEY: drive-local-secret-change-me
+        ports: ["9000:9000"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Worker tests (SQLite + disk)
+        working-directory: worker
+        run: |
+          uv sync --frozen
+          uv run pytest -q tests/test_disk_storage.py tests/test_sqlite_worker.py
+      - name: Worker tests (Postgres + S3)
+        working-directory: worker
+        env:
+          DRIVE_DB: postgres
+          DRIVE_DATABASE_URL: postgres://drive:drive-local@127.0.0.1:5432/drive?sslmode=disable
+          DRIVE_STORAGE: s3
+          DRIVE_S3_ENDPOINT: http://127.0.0.1:9000
+          DRIVE_S3_BUCKET: drive
+          DRIVE_S3_ACCESS_KEY: drive-local
+          DRIVE_S3_SECRET_KEY: drive-local-secret-change-me
+        run: |
+          uv run pytest -q

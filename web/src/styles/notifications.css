@@ -1,0 +1,490 @@
+/* The bell and its panel (components/NotificationBell.tsx). Tokens only, so
+   light and dark follow the app's theme. */
+
+.notif {
+  position: relative;
+  flex: none;
+}
+.notif-bell {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.notif-bell:hover {
+  background: var(--sheet-3);
+  color: var(--ink);
+}
+.notif-bell.is-open {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+.notif-bell:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.notif-count {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.notif-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -8px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(620px, calc(100vh - 80px));
+  max-height: min(620px, calc(100dvh - 80px));
+  border: 1px solid var(--rule);
+  border-radius: var(--r-l);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+  animation: fade 90ms var(--ease);
+}
+.notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 6px 16px;
+}
+.notif-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.notif-tabs {
+  padding: 0 12px 8px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.notif-body {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.notif-list,
+.notif-list ul,
+.notif-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.notif-group-label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 16px 4px;
+  background: var(--sheet);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.notif-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.notif-row:hover,
+.notif-row:focus-within {
+  background: var(--sheet-2);
+}
+.notif-row.is-unread::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.notif-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--sheet-3);
+  color: var(--ink-2);
+}
+.notif-main {
+  min-width: 0;
+}
+.notif-open {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 4px;
+}
+.notif-open:hover .notif-text {
+  text-decoration: underline;
+}
+.notif-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.notif-text {
+  font-size: 13.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.notif-row:not(.is-unread) .notif-text {
+  color: var(--ink-2);
+}
+.notif-text strong {
+  font-weight: 600;
+}
+.notif-sub {
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.notif-files {
+  margin-top: 6px;
+}
+.notif-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.notif-file:hover {
+  color: var(--accent-text);
+}
+.notif-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notif-file-size,
+.notif-file-more {
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.notif-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.notif-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+.notif-link:hover {
+  text-decoration: underline;
+}
+.notif-why {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.notif-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  opacity: 0;
+}
+.notif-row:hover .notif-actions,
+.notif-row:focus-within .notif-actions {
+  opacity: 1;
+}
+.notif-act {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.notif-act:hover {
+  background: var(--sheet-3);
+  color: var(--ink);
+}
+.notif-act:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.notif-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+}
+.notif-foot {
+  padding: 10px 16px;
+  border-top: 1px solid var(--rule);
+}
+.notif-skel-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+}
+
+/* Touch screens have no hover: the actions stay visible. */
+@media (hover: none) {
+  .notif-actions {
+    opacity: 1;
+  }
+}
+
+/* Phones: the panel spans the screen under the top bar. */
+@media (max-width: 600px) {
+  .notif {
+    position: static;
+  }
+  .notif-panel {
+    position: fixed;
+    top: 56px;
+    right: max(16px, env(safe-area-inset-right, 0px));
+    left: max(16px, env(safe-area-inset-left, 0px));
+    width: auto;
+    max-height: calc(100vh - 72px);
+    max-height: calc(100dvh - 72px - env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Touch: hit areas of at least 44px tall (the bell 44 × 44) around the small buttons, drawn the same size. */
+@media (pointer: coarse) {
+  .notif-act {
+    position: relative;
+  }
+  .notif-bell::after,
+  .notif-act::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+  .notif-act::after {
+    /* Side by side 2px apart: taller, not wider than the gap allows. */
+    inset: -8px -1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notif-panel {
+    animation: none;
+  }
+}
+
+/* The upload batch page (/uploads/:id). */
+.upload-session {
+  max-width: 880px;
+  padding: 24px 16px 48px;
+  margin: 0 auto;
+}
+.upload-session-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.upload-session-head h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+.upload-session-sub {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.upload-session-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-l);
+}
+.upload-session-files li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.upload-session-files li:last-child {
+  border-bottom: 0;
+}
+.upload-session-files a {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.upload-session-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.upload-session-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.upload-session-crumbs a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+/* One box for a picture or an icon, so names line up either way. */
+.upload-session-thumb {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-s);
+  object-fit: cover;
+  background: var(--sheet-2);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.upload-session-thumb.is-icon {
+  display: inline-grid;
+  place-items: center;
+  box-shadow: none;
+}
+.upload-session-files li {
+  padding-block: 8px;
+}
+.upload-session-size {
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* "Also notify" in the share dialog. */
+.link-notify {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.link-notify-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.link-notify-people li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.link-notify-who {
+  min-width: 0;
+  flex: 1;
+}
+.link-notify-by {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.link-notify-results {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  background: var(--sheet);
+}
+.link-notify-results button {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.link-notify-results button:hover,
+.link-notify-results button:focus-visible,
+.link-notify-results button[aria-selected='true'] {
+  background: var(--sheet-3);
+  outline: none;
+}
+.link-notify-results small {
+  color: var(--ink-3);
+}
+
+/* Upload links in the share dialog: the label, and the notify panel row. */
+.link-label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* A labelled link: its address follows the label, set apart and quieter. */
+.link-label + .link-slug,
+.link-label + .link-token {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.link-notify-row {
+  display: block;
+  padding: 4px 8px 12px 38px;
+  list-style: none;
+}
+@media (max-width: 600px) {
+  .link-notify-row {
+    padding-left: 8px;
+  }
+}

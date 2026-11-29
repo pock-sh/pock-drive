@@ -1,0 +1,14 @@
+**/node_modules
+**/.venv
+**/__pycache__
+**/dist
+.git
+.local
+dev
+deploy
+docs/**
+# The web app's docs pages bundle the top-level pages and their manifest
+# (docs/docs.json says which are published); nothing in subfolders.
+!docs/*.md
+!docs/docs.json
+api/bin

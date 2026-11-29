@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#09090B" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Pock Drive</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/pock-logo.svg" />
+  <link rel="icon" type="image/png" href="/assets/pock-logo.png" />
+  <link rel="apple-touch-icon" href="/assets/pock-logo.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-text-size-adjust: 100%;
+      background: #09090B;
+      color: #FAFAFA;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    }
+    body.lite-mode {
+      overflow: auto;
+      overscroll-behavior-y: contain;
+      height: auto;
+      min-height: 100dvh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    #boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-size: 13px;
+      color: #9A9892;
+      pointer-events: none;
+    }
+    #boot strong { color: #F4F3F1; font-size: 15px; font-weight: 600; }
+    #pock-file-picker { display: none; }
+
+    /* Lightweight HTML fallback for non-WebGPU browsers & ?lite=1 */
+    #lite-app {
+      display: none;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: calc(16px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(72px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+      box-sizing: border-box;
+    }
+    body.lite-mode #lite-app { display: block; }
+    .lite-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding-bottom: 14px; border-bottom: 1px solid #1E1E24; margin-bottom: 14px;
+    }
+    .lite-brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; color: #FAFAFA; }
+    .lite-badge {
+      font-size: 11px; color: #A1A1AA; background: #111116; border: 1px solid #23232A;
+      padding: 2px 7px; border-radius: 4px; margin-left: 8px; font-family: ui-monospace, monospace;
+    }
+    .lite-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .lite-btn {
+      background: #141418; color: #FAFAFA; border: 1px solid #27272A; border-radius: 6px;
+      padding: 9px 14px; min-height: 38px; box-sizing: border-box; font-size: 13.5px; cursor: pointer;
+      text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .lite-btn:hover { background: #1C1C22; }
+    .lite-btn.primary { background: #2853FF; border-color: #2853FF; color: #FFFFFF; font-weight: 600; }
+    .lite-btn.primary:hover { filter: brightness(1.08); }
+    .lite-search {
+      width: 100%; box-sizing: border-box; padding: 10px 12px; margin-bottom: 12px; border-radius: 6px;
+      border: 1px solid #27272A; background: #0E0E12; color: #FAFAFA; font-size: 16px;
+    }
+    .lite-crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; font-size: 13.5px; color: #71717A; }
+    .lite-crumbs button { background: none; border: none; color: #FAFAFA; cursor: pointer; padding: 6px 8px; border-radius: 6px; font-size: 13.5px; min-height: 34px; }
+    .lite-crumbs button:hover { background: #18181F; }
+    .lite-list { border: 1px solid #1E1E24; border-radius: 8px; overflow: hidden; background: #0E0E12; }
+    .lite-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 14px; min-height: 52px; box-sizing: border-box; border-top: 1px solid #18181E; cursor: pointer;
+    }
+    .lite-row:first-child { border-top: none; }
+    .lite-row:hover { background: #14141A; }
+    .lite-name { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; font-size: 14.5px; }
+    .lite-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lite-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #71717A; font-family: ui-monospace, monospace; flex-shrink: 0; }
+    .lite-card {
+      max-width: 400px; margin: 32px auto; padding: 22px; background: #0E0E12;
+      border: 1px solid #27272A; border-radius: 10px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .lite-card input {
+      width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 6px;
+      border: 1px solid #27272A; background: #09090B; color: #FAFAFA; font-size: 16px;
+    }
+    .lite-err { color: #F87171; font-size: 13px; }
+    .lite-modal {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex;
+      align-items: center; justify-content: center; padding: 0; z-index: 9999;
+    }
+    .lite-modal-box {
+      width: min(980px, 100vw); height: min(92dvh, 100dvh); background: #0E0E12; border: 1px solid #27272A;
+      border-radius: 0; display: flex; flex-direction: column; overflow: hidden;
+    }
+    @media (min-width: 640px) {
+      .lite-modal { padding: 16px; }
+      .lite-modal-box { width: min(980px, 96vw); height: auto; max-height: 90dvh; border-radius: 10px; }
+    }
+    .lite-modal-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: calc(12px + env(safe-area-inset-top)) 14px 12px; border-bottom: 1px solid #1E1E24;
+    }
+    .lite-modal-body {
+      padding: 12px; overflow: auto; display: flex; align-items: center; justify-content: center; min-height: 220px;
+    }
+    .lite-modal-body video, .lite-modal-body img { max-width: 100%; max-height: 75vh; border-radius: 8px; }
+    .lite-modal-body audio { width: min(640px, 90%); }
+    .lite-modal-body iframe { width: 100%; height: 75vh; border: none; border-radius: 8px; background: #fff; }
+    .lite-modal-body pre {
+      width: 100%; max-height: 72vh; overflow: auto; margin: 0; padding: 14px; background: #171615;
+      border-radius: 8px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+    }
+  </style>
+  <script defer src="__POCK_P2P_URL__"></script>
+  <script defer src="__POCK_PASSKEY_URL__"></script>
+</head>
+<body>
+  <input id="pock-file-picker" type="file" multiple />
+  <div id="boot">
+    <style>
+      @keyframes pockHairline {
+        0% { transform: translateX(-100%); }
+        50% { transform: translateX(190%); }
+        100% { transform: translateX(-100%); }
+      }
+      #pock-boot-mark {
+        width: 48px; height: 48px; border-radius: 8px;
+        background: #0E0E12; border: 1px solid #27272A;
+        display: flex; align-items: center; justify-content: center;
+      }
+      #pock-boot-track {
+        width: 144px; height: 2px; border-radius: 2px;
+        background: #18181F; overflow: hidden; margin-top: 6px;
+      }
+      #pock-boot-bar {
+        width: 48px; height: 100%; border-radius: 2px;
+        background: var(--pock-accent, #2853FF);
+        animation: pockHairline 1.35s cubic-bezier(.45,0,.55,1) infinite;
+      }
+    </style>
+    <div id="pock-boot-mark">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style="color: #FAFAFA;">
+        <path fill-rule="evenodd" clip-rule="evenodd" d="M6.5 3.5C5.119 3.5 4 4.619 4 6V18C4 19.381 5.119 20.5 6.5 20.5H17.5C18.881 20.5 20 19.381 20 18V8.5L15 3.5H6.5ZM7.25 10.25C6.836 10.25 6.5 10.586 6.5 11C6.5 11.414 6.836 11.75 7.25 11.75H16.75C17.164 11.75 17.5 11.414 17.5 11C17.5 10.586 17.164 10.25 16.75 10.25H7.25ZM9.25 14.5C8.836 14.5 8.5 14.836 8.5 15.25C8.5 15.664 8.836 16 9.25 16H14.75C15.164 16 15.5 15.664 15.5 15.25C15.5 14.836 15.164 14.5 14.75 14.5H9.25Z" fill="currentColor"/>
+      </svg>
+    </div>
+    <strong style="margin-top: 4px; font-size: 15px; letter-spacing: -0.01em; color: #FAFAFA;">Pock Drive</strong>
+    <div id="pock-boot-track"><div id="pock-boot-bar"></div></div>
+    <span style="font-family: ui-monospace, monospace; font-size: 11px; color: #71717A;">loading…</span>
+    <script>
+      try {
+        const saved = JSON.parse(localStorage.getItem('pock_drive_theme_v1') || '{}');
+        const map = { CobaltSignal:'#2853FF', Emerald:'#10B981', Terracotta:'#D97757', Cobalt:'#3B82F6', Violet:'#8B5CF6', Amber:'#F59E0B', Rose:'#F43F5E', Cyan:'#06B6D4' };
+        const hex = saved.custom_accent_hex || map[saved.accent] || '#2853FF';
+        if (hex) document.documentElement.style.setProperty('--pock-accent', hex);
+      } catch (_) {}
+    </script>
+  </div>
+  <div id="lite-app"></div>
+  <script type="module">
+    const JS_URL = '__POCK_JS_URL__';
+    const WASM_URL = '__POCK_WASM_URL__';
+    const PERF_URL = '__POCK_PERF_URL__';
+    const bootT0 = performance.now();
+
+    const params = new URLSearchParams(location.search);
+    const forceLite = params.get('lite') === '1';
+    const perfParam = params.get('perf') ?? (params.get('debug') === 'perf' ? '1' : null);
+
+    window.__pockPerfBoot = {
+      mode: 'WebGPU GPUI',
+      gpu: 'WebGPU',
+      bootMs: 0,
+    };
+
+    let perfModPromise = null;
+    async function loadPerfHud(mode) {
+      if (!perfModPromise) perfModPromise = import(PERF_URL);
+      try {
+        const mod = await perfModPromise;
+        return mod.mountPerfHud({ mode });
+      } catch (e) {
+        console.warn('Perf HUD failed to load:', e);
+        return null;
+      }
+    }
+    if (perfParam && perfParam !== '0' && perfParam !== 'false') {
+      const m = perfParam === '1' || perfParam === 'true'
+        ? (localStorage.getItem('pock_perf_mode') || 'float')
+        : perfParam;
+      loadPerfHud(m);
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.altKey && e.shiftKey && (e.key === 'P' || e.key === 'p')) {
+        e.preventDefault();
+        if (window.__pockPerfInstance) {
+          window.__pockPerfInstance.toggle();
+        } else {
+          loadPerfHud(localStorage.getItem('pock_perf_mode') || 'float');
+        }
+      }
+    });
+
+    async function checkWebGPU() {
+      if (forceLite || !navigator.gpu) return false;
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) return false;
+        const info = adapter.info || (adapter.requestAdapterInfo ? await adapter.requestAdapterInfo().catch(() => null) : null);
+        if (info) {
+          const parts = [info.vendor, info.architecture, info.description].filter(Boolean);
+          if (parts.length) window.__pockPerfBoot.gpu = parts.slice(0, 2).join(' · ');
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function fmtBytes(n) {
+      if (!n || n <= 0) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0, v = n;
+      while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+      return (i === 0 ? v : v.toFixed(1)) + ' ' + u[i];
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function bootLite(reason) {
+      document.getElementById('boot')?.remove();
+      document.body.classList.add('lite-mode');
+      const root = document.getElementById('lite-app');
+      const state = {
+        cfg: { brand: { name: 'Pock Drive' }, public_mounts: [] },
+        me: null,
+        mode: 'drive', // 'drive' | 'public' | 'signin'
+        token: null,
+        folderId: null,
+        crumbs: [], // [{id, name}]
+        items: [],
+        err: '',
+      };
+
+      async function api(path, opts = {}) {
+        const hdrs = { 'X-Drive-Request': '1', ...(opts.headers || {}) };
+        const r = await fetch(path, { credentials: 'include', ...opts, headers: hdrs });
+        if (!r.ok) {
+          let msg = 'HTTP ' + r.status;
+          try { const j = await r.json(); if (j.message) msg = j.message; } catch {}
+          throw new Error(msg);
+        }
+        if (r.status === 204) return null;
+        return r.json();
+      }
+
+      function openPreview(item) {
+        const isPub = state.mode === 'public';
+        const contentUrl = isPub
+          ? `/api/public/links/${encodeURIComponent(state.token)}/content?node_id=${encodeURIComponent(item.id)}&disposition=inline`
+          : `/api/v1/nodes/${encodeURIComponent(item.id)}/content?disposition=inline`;
+        const dlUrl = isPub
+          ? `/api/public/links/${encodeURIComponent(state.token)}/download?node_id=${encodeURIComponent(item.id)}`
+          : `/api/v1/nodes/${encodeURIComponent(item.id)}/download`;
+        const mime = (item.mime || '').toLowerCase();
+        const modal = document.createElement('div');
+        modal.className = 'lite-modal';
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+        let bodyHtml = `<a class="lite-btn primary" href="${esc(dlUrl)}" download>Download ${esc(item.name)} (${fmtBytes(item.size)})</a>`;
+        let loadText = false;
+        if (mime.startsWith('video/')) {
+          bodyHtml = `<video controls autoplay playsinline src="${esc(contentUrl)}"></video>`;
+        } else if (mime.startsWith('audio/')) {
+          bodyHtml = `<audio controls autoplay src="${esc(contentUrl)}"></audio>`;
+        } else if (mime.startsWith('image/')) {
+          bodyHtml = `<img src="${esc(contentUrl)}" alt="${esc(item.name)}" />`;
+        } else if (mime === 'application/pdf') {
+          bodyHtml = `<iframe src="${esc(contentUrl)}"></iframe>`;
+        } else if (mime.startsWith('text/') || mime === 'application/json') {
+          bodyHtml = `<pre id="lite-pre">Loading...</pre>`;
+          loadText = true;
+        }
+        modal.innerHTML = `<div class="lite-modal-box">
+          <div class="lite-modal-hdr">
+            <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.name)}</strong>
+            <div class="lite-actions">
+              <a class="lite-btn" href="${esc(dlUrl)}" download>Download</a>
+              <button class="lite-btn" id="lite-close">Close</button>
+            </div>
+          </div>
+          <div class="lite-modal-body">${bodyHtml}</div>
+        </div>`;
+        document.body.appendChild(modal);
+        modal.querySelector('#lite-close').onclick = () => modal.remove();
+        if (loadText) {
+          fetch(dlUrl, { credentials: 'include' }).then((r) => r.text()).then((t) => {
+            const pre = modal.querySelector('#lite-pre');
+            if (pre) pre.textContent = t.slice(0, 256000);
+          }).catch(() => {});
+        }
+      }
+
+      async function loadPublic(token, folderId = null, resetCrumbs = false) {
+        state.mode = 'public';
+        state.token = token;
+        state.err = '';
+        try {
+          if (resetCrumbs) {
+            const info = await api(`/api/public/links/${encodeURIComponent(token)}/`);
+            state.crumbs = [{ id: null, name: info.node?.name || token }];
+          }
+          const q = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : '';
+          const res = await api(`/api/public/links/${encodeURIComponent(token)}/children${q}`);
+          state.folderId = folderId;
+          state.items = res.items || [];
+        } catch (e) {
+          state.err = e.message;
+          state.items = [];
+        }
+        render();
+      }
+
+      async function loadDrive(folderId = null) {
+        state.mode = 'drive';
+        state.err = '';
+        try {
+          const fid = folderId || state.me.root_id;
+          const [nodeInfo, ch] = await Promise.all([
+            api(`/api/v1/nodes/${encodeURIComponent(fid)}`),
+            api(`/api/v1/nodes/${encodeURIComponent(fid)}/children?limit=500`),
+          ]);
+          state.folderId = fid;
+          const path = (nodeInfo.path || []).map((s) => ({ id: s.id, name: s.name }));
+          if (nodeInfo.node) path.push({ id: nodeInfo.node.id, name: nodeInfo.node.parent_id ? nodeInfo.node.name : 'Drive' });
+          state.crumbs = path;
+          state.items = ch.items || [];
+        } catch (e) {
+          state.err = e.message;
+        }
+        render();
+      }
+
+      async function uploadFiles(files) {
+        if (!files || !files.length || !state.folderId) return;
+        for (const f of files) {
+          const ticket = await api('/api/v1/uploads', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ parent_id: state.folderId, name: f.name, size: f.size, mime: f.type || 'application/octet-stream', conflict: 'rename' }),
+          });
+          if (ticket.method === 'single') {
+            await fetch(ticket.url, { method: 'PUT', headers: ticket.headers || {}, body: f, credentials: 'include' });
+          } else {
+            const ps = ticket.part_size;
+            for (const p of ticket.parts || []) {
+              const slice = f.slice((p.number - 1) * ps, p.number * ps);
+              await fetch(p.url, { method: 'PUT', body: slice, credentials: 'include' });
+            }
+          }
+          await api(`/api/v1/uploads/${encodeURIComponent(ticket.upload_id)}/complete`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+        }
+        await loadDrive(state.folderId);
+      }
+
+      function render() {
+        const brand = state.cfg.brand?.name || 'Pock Drive';
+        const pubMounts = state.cfg.public_mounts || [];
+        if (state.mode === 'signin') {
+          root.innerHTML = `<div class="lite-card">
+            <div><span class="lite-brand">${esc(brand)}</span><span class="lite-badge">lite</span></div>
+            <div style="font-size:12.5px;color:#9A9892">${esc(reason || 'Lite browser mode')}</div>
+            ${state.err ? `<div class="lite-err">${esc(state.err)}</div>` : ''}
+            <input id="l-id" placeholder="Username or email" autocomplete="username" />
+            <input id="l-pw" type="password" placeholder="Password" autocomplete="current-password" />
+            <button class="lite-btn primary" id="l-go" style="justify-content:center">Sign in</button>
+            ${pubMounts.length ? `<button class="lite-btn" id="l-pub" style="justify-content:center">Browse /${esc(pubMounts[0])} without signing in</button>` : ''}
+          </div>`;
+          root.querySelector('#l-go').onclick = async () => {
+            state.err = '';
+            try {
+              await api('/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ identifier: root.querySelector('#l-id').value, password: root.querySelector('#l-pw').value }),
+              });
+              state.me = await api('/api/v1/me');
+              await loadDrive(null);
+            } catch (e) { state.err = e.message; render(); }
+          };
+          const pb = root.querySelector('#l-pub');
+          if (pb) pb.onclick = () => loadPublic(pubMounts[0], null, true);
+          return;
+        }
+
+        const isPub = state.mode === 'public';
+        const zipUrl = isPub
+          ? `/api/public/links/${encodeURIComponent(state.token)}/zip${state.folderId ? `?folder_id=${encodeURIComponent(state.folderId)}` : ''}`
+          : `/api/v1/nodes/${encodeURIComponent(state.folderId)}/zip`;
+
+        root.innerHTML = `<div class="lite-bar">
+          <div><span class="lite-brand">${esc(brand)}</span><span class="lite-badge">${isPub ? 'public · lite' : 'lite'}</span></div>
+          <div class="lite-actions">
+            ${!isPub ? `<label class="lite-btn primary" style="cursor:pointer">Upload<input id="l-up" type="file" multiple style="display:none" /></label>` : ''}
+            <a class="lite-btn" href="${esc(zipUrl)}">Download ZIP</a>
+            ${isPub
+              ? `<button class="lite-btn" id="l-auth">${state.me ? 'Open Drive' : 'Sign in'}</button>`
+              : `<button class="lite-btn" id="l-out">Sign out</button>`}
+          </div>
+        </div>
+        <div class="lite-crumbs" id="l-crumbs"></div>
+        ${state.err ? `<div class="lite-err" style="margin-bottom:10px">${esc(state.err)}</div>` : ''}
+        <div class="lite-list" id="l-list"></div>`;
+
+        const up = root.querySelector('#l-up');
+        if (up) up.onchange = () => uploadFiles(up.files).catch((e) => { state.err = e.message; render(); });
+        const authBtn = root.querySelector('#l-auth');
+        if (authBtn) authBtn.onclick = () => state.me ? loadDrive(null) : (state.mode = 'signin', render());
+        const outBtn = root.querySelector('#l-out');
+        if (outBtn) outBtn.onclick = async () => { await fetch('/auth/logout', { method: 'POST', credentials: 'include', headers: { 'X-Drive-Request': '1' } }); state.me = null; state.mode = 'signin'; render(); };
+
+        const crumbsEl = root.querySelector('#l-crumbs');
+        state.crumbs.forEach((c, idx) => {
+          if (idx > 0) crumbsEl.append('/');
+          const b = document.createElement('button');
+          b.textContent = c.name;
+          b.onclick = () => {
+            if (isPub) {
+              state.crumbs = state.crumbs.slice(0, idx + 1);
+              loadPublic(state.token, c.id, false);
+            } else if (c.id) {
+              loadDrive(c.id);
+            }
+          };
+          crumbsEl.appendChild(b);
+        });
+
+        const listEl = root.querySelector('#l-list');
+        if (!state.items.length) {
+          listEl.innerHTML = '<div style="padding:24px;text-align:center;color:#9A9892;font-size:13px">Folder is empty</div>';
+          return;
+        }
+        for (const it of state.items) {
+          const isDir = it.kind === 'folder';
+          const row = document.createElement('div');
+          row.className = 'lite-row';
+          const dlUrl = isPub
+            ? `/api/public/links/${encodeURIComponent(state.token)}/download?node_id=${encodeURIComponent(it.id)}`
+            : `/api/v1/nodes/${encodeURIComponent(it.id)}/download`;
+          const m = (it.mime || '').toLowerCase();
+          const hasThumb = !isDir && (m.startsWith('image/') || m.startsWith('video/') || m === 'application/pdf');
+          const thumbUrl = isPub
+            ? `/api/public/links/${encodeURIComponent(state.token)}/thumbnail?node_id=${encodeURIComponent(it.id)}`
+            : `/api/v1/nodes/${encodeURIComponent(it.id)}/thumbnail`;
+          const iconHtml = isDir
+            ? '<span>📁</span>'
+            : hasThumb
+              ? `<img src="${esc(thumbUrl)}" loading="lazy" style="width:32px;height:32px;object-fit:cover;border-radius:6px;background:#181716;flex-shrink:0" onerror="this.outerHTML='<span>📄</span>'" />`
+              : '<span>📄</span>';
+          row.innerHTML = `<div class="lite-name">${iconHtml}<span>${esc(it.name)}</span></div>
+            <div class="lite-meta"><span>${isDir ? 'folder' : fmtBytes(it.size)}</span>${isDir ? '<span>›</span>' : `<a class="lite-btn" style="padding:3px 8px;font-size:12px" href="${esc(dlUrl)}" download>↓</a>`}</div>`;
+          row.querySelector('a')?.addEventListener('click', (e) => e.stopPropagation());
+          row.onclick = () => {
+            if (isDir) {
+              if (isPub) {
+                state.crumbs.push({ id: it.id, name: it.name });
+                loadPublic(state.token, it.id, false);
+              } else {
+                loadDrive(it.id);
+              }
+            } else {
+              openPreview(it);
+            }
+          };
+          listEl.appendChild(row);
+        }
+      }
+
+      (async () => {
+        try { state.cfg = await api('/api/v1/config'); } catch {}
+        try { state.me = await api('/api/v1/me'); } catch {}
+        const p = location.pathname.replace(/^\/+|\/+$/g, '');
+        if (p === 'public' || p.startsWith('public/')) {
+          await loadPublic('public', null, true);
+        } else if (p.startsWith('s/')) {
+          await loadPublic(p.split('/')[1], null, true);
+        } else if (state.me) {
+          await loadDrive(null);
+        } else {
+          state.mode = 'signin';
+          render();
+        }
+      })();
+    }
+
+    if (!(await checkWebGPU())) {
+      window.__pockPerfBoot.mode = 'Lite HTML';
+      window.__pockPerfBoot.gpu = 'DOM';
+      window.__pockPerfBoot.bootMs = performance.now() - bootT0;
+      bootLite(forceLite ? 'Lite mode (?lite=1)' : 'WebGPU unavailable on this browser — using fast Lite mode');
+    } else {
+      window.addEventListener('contextmenu', (e) => e.preventDefault());
+      // Prevent Tab / Shift+Tab from moving browser DOM focus off GPUI's hidden IME mirror
+      // textarea into browser chrome. Runs in bubble phase AFTER GPUI handles the keystroke.
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+        }
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'f' || e.key === 'F')) {
+          e.preventDefault();
+        }
+      });
+
+      // Real OS drag-and-drop bridge -> Rust GPUI app
+      let dragDepth = 0;
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragDepth += 1;
+        if (window.__pockDragState) window.__pockDragState(true);
+      });
+      window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 && window.__pockDragState) window.__pockDragState(false);
+      });
+      async function walkDropEntry(entry, prefix, out) {
+        if (!entry) return;
+        if (entry.isFile) {
+          const f = await new Promise((res) => entry.file(res, () => res(null)));
+          if (f) {
+            const rel = prefix ? `${prefix}/${f.name}` : f.name;
+            try { Object.defineProperty(f, '__pockRelPath', { value: rel, configurable: true }); } catch {}
+            out.push(f);
+          }
+        } else if (entry.isDirectory) {
+          const dirPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+          const reader = entry.createReader();
+          while (true) {
+            const batch = await new Promise((res) => reader.readEntries(res, () => res([])));
+            if (!batch || batch.length === 0) break;
+            for (const child of batch) {
+              await walkDropEntry(child, dirPrefix, out);
+            }
+          }
+        }
+      }
+
+      window.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        if (window.__pockDragState) window.__pockDragState(false);
+        if (!window.__pockDropFiles) return;
+        const items = e.dataTransfer && e.dataTransfer.items;
+        if (items && items.length > 0 && typeof items[0].webkitGetAsEntry === 'function') {
+          const entries = [];
+          for (let i = 0; i < items.length; i++) {
+            const ent = items[i].webkitGetAsEntry();
+            if (ent) entries.push(ent);
+          }
+          if (entries.some((ent) => ent.isDirectory)) {
+            const collected = [];
+            for (const ent of entries) {
+              await walkDropEntry(ent, '', collected);
+            }
+            if (collected.length > 0) {
+              window.__pockDropFiles(collected);
+            }
+            return;
+          }
+        }
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length > 0) {
+          window.__pockDropFiles(files);
+        }
+      });
+
+      // ── Live WebGL2 GLSL Shader Engine (renders behind GPUI with pre-swizzled BGRA output) ──
+      window.__pockShader = (() => {
+        let gl = null, canvas = null, prog = null, lastSrc = null, lastErr = '';
+        let vao = null, buf = null, bufW = 0, bufH = 0;
+        let uRes = null, uTime = null, uAccent = null, uBg = null, uDark = null;
+
+        const VS = `#version 300 es
+        const vec2 P[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
+        void main() { gl_Position = vec4(P[gl_VertexID], 0.0, 1.0); }`;
+
+        function ensureGl(w, h) {
+          if (!canvas) {
+            canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            gl = canvas.getContext('webgl2', { alpha: false, depth: false, stencil: false, antialias: false, powerPreference: 'low-power' });
+            if (gl) {
+              vao = gl.createVertexArray();
+            }
+          }
+          if (!gl) return false;
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+          if (bufW !== w || bufH !== h) {
+            buf = new Uint8Array(w * h * 4);
+            bufW = w;
+            bufH = h;
+          }
+          return true;
+        }
+
+        function compile(userGlsl) {
+          if (userGlsl === lastSrc && prog) return '';
+          if (!ensureGl(400, 225)) {
+            lastErr = 'WebGL2 unavailable in this browser';
+            return lastErr;
+          }
+          const fsSrc = `#version 300 es
+precision highp float;
+uniform vec2 iResolution;
+uniform float iTime;
+uniform vec3 iAccent;
+uniform vec3 iBg;
+uniform float iDark;
+out vec4 _pockOut;
+${userGlsl}
+void main() {
+    vec4 col = vec4(iBg, 1.0);
+    mainImage(col, gl_FragCoord.xy);
+    // Pre-swizzle BGRA for zero-copy GPUI RenderImage upload
+    _pockOut = vec4(clamp(col.b, 0.0, 1.0), clamp(col.g, 0.0, 1.0), clamp(col.r, 0.0, 1.0), 1.0);
+}`;
+          const vs = gl.createShader(gl.VERTEX_SHADER);
+          gl.shaderSource(vs, VS);
+          gl.compileShader(vs);
+          const fs = gl.createShader(gl.FRAGMENT_SHADER);
+          gl.shaderSource(fs, fsSrc);
+          gl.compileShader(fs);
+          if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+            lastErr = (gl.getShaderInfoLog(fs) || 'GLSL compile error').trim();
+            gl.deleteShader(vs);
+            gl.deleteShader(fs);
+            return lastErr;
+          }
+          const nextProg = gl.createProgram();
+          gl.attachShader(nextProg, vs);
+          gl.attachShader(nextProg, fs);
+          gl.linkProgram(nextProg);
+          gl.deleteShader(vs);
+          gl.deleteShader(fs);
+          if (!gl.getProgramParameter(nextProg, gl.LINK_STATUS)) {
+            lastErr = (gl.getProgramInfoLog(nextProg) || 'GLSL link error').trim();
+            gl.deleteProgram(nextProg);
+            return lastErr;
+          }
+          if (prog) gl.deleteProgram(prog);
+          prog = nextProg;
+          lastSrc = userGlsl;
+          lastErr = '';
+          uRes = gl.getUniformLocation(prog, 'iResolution');
+          uTime = gl.getUniformLocation(prog, 'iTime');
+          uAccent = gl.getUniformLocation(prog, 'iAccent');
+          uBg = gl.getUniformLocation(prog, 'iBg');
+          uDark = gl.getUniformLocation(prog, 'iDark');
+          return '';
+        }
+
+        function render(w, h, timeSec, ar, ag, ab, br, bg, bb, isDark) {
+          if (!prog || !ensureGl(w, h)) return null;
+          gl.viewport(0, 0, w, h);
+          gl.useProgram(prog);
+          if (uRes) gl.uniform2f(uRes, w, h);
+          if (uTime) gl.uniform1f(uTime, timeSec);
+          if (uAccent) gl.uniform3f(uAccent, ar, ag, ab);
+          if (uBg) gl.uniform3f(uBg, br, bg, bb);
+          if (uDark) gl.uniform1f(uDark, isDark ? 1.0 : 0.0);
+          gl.bindVertexArray(vao);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+          return buf;
+        }
+
+        return { compile, render, lastError: () => lastErr };
+      })();
+
+      // ── Custom Logo Picker & Favicon Updater ──
+      window.__pockSetFavicon = (url) => {
+        try {
+          const href = url && url.trim() ? url.trim() : '/assets/pock-logo.png';
+          document.querySelectorAll('link[rel*="icon"]').forEach((el) => {
+            el.setAttribute('href', href);
+          });
+        } catch (_) {}
+      };
+
+      window.__pockPickLogo = (onPicked) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/png,image/jpeg,image/webp,image/svg+xml,image/gif';
+        input.onchange = async () => {
+          const file = input.files && input.files[0];
+          if (!file) return;
+          try {
+            const url = URL.createObjectURL(file);
+            const imgEl = new Image();
+            await new Promise((res, rej) => { imgEl.onload = res; imgEl.onerror = rej; imgEl.src = url; });
+            const maxDim = 160;
+            const scale = Math.min(1, maxDim / Math.max(imgEl.naturalWidth || maxDim, imgEl.naturalHeight || maxDim));
+            const cw = Math.max(16, Math.round((imgEl.naturalWidth || maxDim) * scale));
+            const ch = Math.max(16, Math.round((imgEl.naturalHeight || maxDim) * scale));
+            const c = document.createElement('canvas');
+            c.width = cw;
+            c.height = ch;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(imgEl, 0, 0, cw, ch);
+            URL.revokeObjectURL(url);
+            const dataUrl = c.toDataURL('image/png');
+            if (onPicked) onPicked(dataUrl);
+          } catch (err) {
+            console.warn('Logo pick failed:', err);
+          }
+        };
+        input.click();
+      };
+
+      window.__pockDecodeImageUrl = async (url) => {
+        try {
+          const resp = await fetch(url, { mode: 'cors' });
+          if (!resp.ok) return null;
+          const blob = await resp.blob();
+          const bmp = await createImageBitmap(blob);
+          const maxDim = 192;
+          const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+          const w = Math.max(1, Math.round(bmp.width * scale));
+          const h = Math.max(1, Math.round(bmp.height * scale));
+          const c = document.createElement('canvas');
+          c.width = w;
+          c.height = h;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(bmp, 0, 0, w, h);
+          bmp.close();
+          const rgba = ctx.getImageData(0, 0, w, h).data;
+          const bgra = new Uint8Array(rgba.length);
+          for (let i = 0; i < rgba.length; i += 4) {
+            bgra[i] = rgba[i + 2];
+            bgra[i + 1] = rgba[i + 1];
+            bgra[i + 2] = rgba[i];
+            bgra[i + 3] = rgba[i + 3];
+          }
+          return { w, h, bgra };
+        } catch (err) {
+          console.warn('Custom logo decode failed:', err);
+          return null;
+        }
+      };
+
+      const picker = document.getElementById('pock-file-picker');
+      picker.addEventListener('change', () => {
+        if (picker.files && picker.files.length > 0 && window.__pockDropFiles) {
+          window.__pockDropFiles(picker.files);
+        }
+        picker.value = '';
+      });
+
+      try {
+        // Kick off WASM fetch in parallel with JS module import (served gzip + immutable from /assets/)
+        const wasmRespPromise = fetch(WASM_URL);
+        const wasmMod = await import(JS_URL);
+        const { default: init, start_app } = wasmMod;
+        const wasmExports = await init(await wasmRespPromise);
+        if (wasmExports && wasmExports.memory) {
+          window.__pockWasmMemory = wasmExports.memory;
+        }
+        window.__POCK_PQ__ = {
+          generateKem: wasmMod.pock_pq_generate_kem,
+          initiate: wasmMod.pock_pq_initiate,
+          accept: wasmMod.pock_pq_accept,
+          sealChunk: wasmMod.pock_pq_seal_chunk,
+          openChunk: wasmMod.pock_pq_open_chunk,
+        };
+        window.__pockPerfBoot.bootMs = performance.now() - bootT0;
+        document.getElementById('boot')?.remove();
+        // Register PWA Service Worker & auto-upload files received from iOS/Android Share Sheet
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+      }
+      if (new URLSearchParams(location.search).get('shared') === '1' && 'caches' in window) {
+        setTimeout(async () => {
+          try {
+            const cache = await caches.open('pock-drive-share-inbox-v1');
+            const mResp = await cache.match('/__share_inbox__/manifest.json');
+            if (!mResp) return;
+            const list = await mResp.json();
+            const sharedFiles = [];
+            for (const item of list) {
+              const fResp = await cache.match(item.key);
+              if (fResp) {
+                const blob = await fResp.blob();
+                sharedFiles.push(new File([blob], item.name || 'shared.bin', { type: item.type || blob.type }));
+                await cache.delete(item.key);
+              }
+            }
+            await cache.delete('/__share_inbox__/manifest.json');
+            if (sharedFiles.length && window.__pockDropFiles) {
+              window.__pockDropFiles(sharedFiles);
+            }
+            history.replaceState({}, '', '/');
+          } catch (e) { console.warn('Share inbox drain failed:', e); }
+        }, 1200);
+      }
+      start_app();
+      } catch (err) {
+        console.error('GPUI WebGPU init failed, falling back to Lite mode:', err);
+        bootLite('WebGPU fallback (' + String(err) + ')');
+      }
+    }
+  </script>
+</body>
+</html>

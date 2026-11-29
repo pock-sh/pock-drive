@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Pock Drive · Standalone Browser Edition</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1B1A19;
+      color: #F4F3F1;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+    }
+    #boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-size: 13px;
+      color: #9A9892;
+      pointer-events: none;
+    }
+    #boot strong { color: #F4F3F1; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+    #boot .pill {
+      margin-top: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      color: #14DC94;
+      background: rgba(20, 220, 148, 0.10);
+      border: 1px solid rgba(20, 220, 148, 0.25);
+    }
+    #pock-file-picker { display: none; }
+  </style>
+</head>
+<body>
+  <input id="pock-file-picker" type="file" multiple />
+  <div id="boot">
+    <strong>pock / drive</strong>
+    <span id="boot-status">Starting in-browser Go + SQLite WASM server...</span>
+    <span class="pill">100% browser-local · zero backend</span>
+  </div>
+  <script type="module">
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+      }
+    });
+
+    // Real OS drag-and-drop bridge -> Rust GPUI app
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragDepth += 1;
+      if (window.__pockDragState) window.__pockDragState(true);
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0 && window.__pockDragState) window.__pockDragState(false);
+    });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      if (window.__pockDragState) window.__pockDragState(false);
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length > 0 && window.__pockDropFiles) {
+        window.__pockDropFiles(files);
+      }
+    });
+
+    const picker = document.getElementById('pock-file-picker');
+    picker.addEventListener('change', () => {
+      if (picker.files && picker.files.length > 0 && window.__pockDropFiles) {
+        window.__pockDropFiles(picker.files);
+      }
+      picker.value = '';
+    });
+
+    const statusEl = document.getElementById('boot-status');
+    const setStatus = (s) => { if (statusEl) statusEl.textContent = s; };
+
+    async function ensureServiceWorker() {
+      if (!('serviceWorker' in navigator)) {
+        throw new Error('Service Workers require HTTPS or localhost');
+      }
+      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) {
+        await new Promise((resolve) => {
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+        });
+      }
+      setStatus('Booting Go API & SQLite WASM database...');
+      const health = await fetch('/healthz');
+      if (!health.ok) {
+        const txt = await health.text();
+        throw new Error('In-browser server health check failed: ' + health.status + ' ' + txt);
+      }
+    }
+
+    try {
+      await ensureServiceWorker();
+      setStatus('Initializing WebGPU workspace...');
+      const { default: init, start_app } = await import('/pock_app.js');
+      await init('/pock_app_bg.wasm');
+      document.getElementById('boot')?.remove();
+      start_app();
+    } catch (err) {
+      const boot = document.getElementById('boot');
+      if (boot) {
+        boot.innerHTML = '<strong>Standalone boot failed</strong><span>' + String(err) + '</span>';
+      }
+      console.error(err);
+    }
+  </script>
+</body>
+</html>

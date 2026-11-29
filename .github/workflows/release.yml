@@ -1,0 +1,425 @@
+name: Release Pock Drive (Server, Headless API, Native Desktop, Worker, Edge & Browser)
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - "site/**"
+      - "*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  # Nothing is published unless the test suite passes on this exact commit.
+  tests:
+    uses: ./.github/workflows/ci.yml
+
+  build-web-bundles:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "ui -> target/web"
+          key: wasm-web
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: Build GPUI WebGPU WASM bundle (dist-app) + Cloudflare Edge bundle
+        working-directory: ui
+        run: |
+          cargo build -p pock-app --lib --release --target wasm32-unknown-unknown --target-dir target/web
+          mkdir -p dist-app/assets .local/dist-app-stage ../dist
+          wasm-bindgen --target web --no-typescript --out-dir .local/dist-app-stage --out-name pock_app target/web/wasm32-unknown-unknown/release/pock_app.wasm
+          python3 scripts/package-app.py
+          mkdir -p /tmp/pock-edge/dist
+          cp -r dist-app/* /tmp/pock-edge/dist/
+          cp ../deploy/cloudflare/wrangler.jsonc ../deploy/cloudflare/_worker.js ../deploy/cloudflare/README.md /tmp/pock-edge/
+          tar -czf ../dist/pock-drive-web-edge.tar.gz -C /tmp/pock-edge .
+          shasum -a 256 ../dist/pock-drive-web-edge.tar.gz > ../dist/pock-drive-web-edge.tar.gz.sha256
+      - name: Build Full In-Browser Standalone WASM bundle (zero-server)
+        working-directory: ui
+        run: |
+          cd ../api && GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o ../ui/.local/drive_api.wasm ./cmd/drive-api-wasm
+          cd ../ui
+          mkdir -p dist-standalone
+          cp .local/dist-app-stage/pock_app.js .local/dist-app-stage/pock_app_bg.wasm dist-standalone/
+          cp .local/drive_api.wasm dist-standalone/drive_api.wasm
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist-standalone/wasm_exec.js
+          cp standalone/sw.js standalone/index.html dist-standalone/
+          if [ -d .local/tools/sqljs ]; then cp .local/tools/sqljs/sql-wasm.js .local/tools/sqljs/sql-wasm.wasm dist-standalone/; fi
+          tar -czf ../dist/pock-drive-browser-standalone.tar.gz -C dist-standalone .
+          shasum -a 256 ../dist/pock-drive-browser-standalone.tar.gz > ../dist/pock-drive-browser-standalone.tar.gz.sha256
+      - name: Package standalone pock-worker bundle
+        run: |
+          tar -czf dist/pock-worker.tar.gz --exclude='node_modules' --exclude='.git' pock-worker
+          shasum -a 256 dist/pock-worker.tar.gz > dist/pock-worker.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-app
+          path: ui/dist-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-and-worker-bundles
+          path: dist/pock-*.tar.gz*
+
+  build-server:
+    needs: build-web-bundles
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: darwin
+            goarch: arm64
+            suffix: darwin-arm64
+          - os: ubuntu-latest
+            goos: darwin
+            goarch: amd64
+            suffix: darwin-amd64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            suffix: linux-amd64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            suffix: linux-arm64
+          - os: ubuntu-latest
+            goos: windows
+            goarch: amd64
+            suffix: windows-amd64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-app
+          path: api/internal/webembed/dist
+      - name: Build single-binary server (embedded WebGPU UI) + headless API-only server
+        working-directory: api
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p ../dist
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="0.4.0-nightly.${SHORT_SHA}"
+          fi
+          LDFLAGS="-s -w -X github.com/pock-sh/pock-drive/api/internal/updater.Version=${VER} -X github.com/pock-sh/pock-drive/api/internal/updater.Commit=${SHORT_SHA}"
+          CLI_LDFLAGS="-s -w -X main.Version=${VER} -X main.Commit=${SHORT_SHA}"
+          go build -tags embedweb -ldflags="${LDFLAGS}" -o ../dist/pock-drive-${{ matrix.suffix }} ./cmd/drive-api
+          go build -ldflags="${LDFLAGS}" -o ../dist/pock-drive-api-${{ matrix.suffix }} ./cmd/drive-api
+          go build -ldflags="${CLI_LDFLAGS}" -o ../dist/pockd-${{ matrix.suffix }} ./cmd/pockd
+          sha256sum ../dist/pock-drive-${{ matrix.suffix }} | awk '{print $1 "  pock-drive-${{ matrix.suffix }}"}' > ../dist/pock-drive-${{ matrix.suffix }}.sha256
+          sha256sum ../dist/pock-drive-api-${{ matrix.suffix }} | awk '{print $1 "  pock-drive-api-${{ matrix.suffix }}"}' > ../dist/pock-drive-api-${{ matrix.suffix }}.sha256
+          sha256sum ../dist/pockd-${{ matrix.suffix }} | awk '{print $1 "  pockd-${{ matrix.suffix }}"}' > ../dist/pockd-${{ matrix.suffix }}.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.suffix }}
+          path: |
+            dist/pock-drive*
+            dist/pockd*
+
+  build-native-desktop-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "ui -> target"
+          key: desktop-macos
+      - name: Build native GPUI macOS Desktop Client (Metal + Touch ID + Cinema Player)
+        working-directory: ui
+        run: |
+          cargo build -p pock-app --bin pock-desktop --release
+          mkdir -p "../dist/Pock Drive.app/Contents/MacOS" "../dist/Pock Drive.app/Contents/Resources"
+          cp target/release/pock-desktop "../dist/Pock Drive.app/Contents/MacOS/pock-desktop"
+          if [ -f ../desktop/macos/PockTouchID.swift ]; then
+            swiftc -O ../desktop/macos/PockTouchID.swift -o "../dist/Pock Drive.app/Contents/MacOS/pock-touchid" -framework LocalAuthentication -framework Foundation
+          fi
+          mkdir -p /tmp/PockIcon.iconset
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz crates/pock-app/pock-logo.png --out /tmp/PockIcon.iconset/icon_${sz}x${sz}.png >/dev/null
+            d=$((sz * 2))
+            sips -z $d $d crates/pock-app/pock-logo.png --out /tmp/PockIcon.iconset/icon_${sz}x${sz}@2x.png >/dev/null
+          done
+          iconutil -c icns /tmp/PockIcon.iconset -o "../dist/Pock Drive.app/Contents/Resources/AppIcon.icns"
+          VER="0.4.0"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then VER="${GITHUB_REF_NAME#v}"; fi
+          cat > "../dist/Pock Drive.app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>pock-desktop</string>
+            <key>CFBundleIdentifier</key><string>sh.pock.drive.desktop</string>
+            <key>CFBundleName</key><string>Pock Drive</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VER}</string>
+            <key>CFBundleVersion</key><string>${VER}</string>
+            <key>SUFeedURL</key><string>https://drive.pock.sh/appcast.xml</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          tar -czf ../dist/pock-desktop-darwin-arm64.tar.gz -C ../dist "Pock Drive.app"
+          shasum -a 256 ../dist/pock-desktop-darwin-arm64.tar.gz | awk '{print $1 "  pock-desktop-darwin-arm64.tar.gz"}' > ../dist/pock-desktop-darwin-arm64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pock-desktop-darwin-arm64
+          path: dist/pock-desktop-darwin-arm64.tar.gz*
+
+  build-native-desktop-linux:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "ui -> target"
+          key: desktop-linux
+      - name: Install Linux GPUI (Vulkan/Wayland/X11) build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libfontconfig1-dev libssl-dev
+      - name: Build native GPUI Linux Desktop Client
+        working-directory: ui
+        run: |
+          cargo build -p pock-app --bin pock-desktop --release
+          mkdir -p ../dist/pock-desktop-linux
+          cp target/release/pock-desktop ../dist/pock-desktop-linux/pock-desktop
+          cp ../site/public/assets/pock-drive-logo.svg ../dist/pock-desktop-linux/pock-drive.svg
+          tar -czf ../dist/pock-desktop-linux-x86_64.tar.gz -C ../dist pock-desktop-linux
+          sha256sum ../dist/pock-desktop-linux-x86_64.tar.gz | awk '{print $1 "  pock-desktop-linux-x86_64.tar.gz"}' > ../dist/pock-desktop-linux-x86_64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pock-desktop-linux-x86_64
+          path: dist/pock-desktop-linux-x86_64.tar.gz*
+
+  build-native-desktop-windows:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "ui -> target"
+          key: desktop-windows
+      - name: Build native GPUI Windows Desktop Client
+        working-directory: ui
+        shell: pwsh
+        run: |
+          cargo build -p pock-app --bin pock-desktop --release
+          New-Item -ItemType Directory -Force -Path ..\dist\pock-desktop-windows | Out-Null
+          Copy-Item target\release\pock-desktop.exe ..\dist\pock-desktop-windows\pock-desktop.exe
+          Compress-Archive -Path ..\dist\pock-desktop-windows\* -DestinationPath ..\dist\pock-desktop-windows-x86_64.zip -Force
+          $hash = (Get-FileHash ..\dist\pock-desktop-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  pock-desktop-windows-x86_64.zip" | Out-File -Encoding ascii ..\dist\pock-desktop-windows-x86_64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pock-desktop-windows-x86_64
+          path: dist/pock-desktop-windows-x86_64.zip*
+
+  publish-release:
+    needs: [tests, build-web-bundles, build-server, build-native-desktop-macos, build-native-desktop-linux, build-native-desktop-windows]
+    if: always() && needs.tests.result == 'success' && needs.build-web-bundles.result == 'success' && needs.build-server.result == 'success' && needs.build-native-desktop-macos.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate Sparkle-compatible appcast.xml
+        run: |
+          python3 - <<'PY'
+          import os, datetime
+          from pathlib import Path
+          is_tag = os.environ.get("GITHUB_REF", "").startswith("refs/tags/v")
+          short_sha = os.environ.get("GITHUB_SHA", "")[:7]
+          tag = os.environ.get("GITHUB_REF_NAME", "nightly") if is_tag else "nightly"
+          ver = tag.lstrip("v") if is_tag else f"0.4.0-nightly.{short_sha}"
+          repo = os.environ.get("GITHUB_REPOSITORY", "pock-sh/pock-drive")
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          pub_date = datetime.datetime.now(datetime.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+          assets = Path("release-assets")
+          entries = [
+              ("pock-desktop-darwin-arm64.tar.gz", "macos", "arm64", "application/gzip"),
+              ("pock-desktop-linux-x86_64.tar.gz", "linux", "x86_64", "application/gzip"),
+              ("pock-desktop-windows-x86_64.zip", "windows", "x86_64", "application/zip"),
+          ]
+          items = []
+          for fname, os_name, arch, mime in entries:
+              p = assets / fname
+              if not p.exists():
+                  continue
+              size = p.stat().st_size
+              items.append(f"""    <item>
+                <title>Pock Drive {ver} ({os_name}/{arch})</title>
+                <pubDate>{pub_date}</pubDate>
+                <sparkle:version>{ver}</sparkle:version>
+                <sparkle:shortVersionString>{ver}</sparkle:shortVersionString>
+                <link>https://github.com/{repo}/releases/tag/{tag}</link>
+                <enclosure url="{base}/{fname}" sparkle:os="{os_name}" length="{size}" type="{mime}"/>
+              </item>""")
+          xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <channel>
+              <title>Pock Drive Updates</title>
+              <link>https://drive.pock.sh</link>
+              <description>Signed Pock Drive Desktop &amp; Server releases</description>
+              <language>en</language>
+          {chr(10).join(items)}
+            </channel>
+          </rss>
+          """
+          (assets / "appcast.xml").write_text(xml)
+          print("Generated release-assets/appcast.xml for", tag, ver)
+          PY
+      - name: Publish Stable Release (v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            Commit: `${{ github.sha }}`
+          files: release-assets/*
+      - name: Publish Rolling Nightly Release (main branch)
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: "Pock Drive Nightly (${{ github.sha }})"
+          prerelease: true
+          make_latest: "false"
+          body: |
+            Automated rolling build from `main` for Smart Auto-Update (`channel: nightly`).
+            Commit: `${{ github.sha }}`
+            Includes embedded GPUI WebGPU UI, all server binaries (macOS, Linux, Windows), and macOS Desktop App.
+          files: release-assets/*
+
+  update-homebrew-tap:
+    needs: publish-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Update pock-sh/homebrew-tap formulas with verified SHA-256 checksums
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${TAP_TOKEN}" ]; then echo "HOMEBREW_TAP_TOKEN not set; skipping automated tap bump"; exit 0; fi
+          VER="${GITHUB_REF_NAME#v}"
+          sha_of() { awk '{print $1}' "$(find artifacts -name "$1.sha256" | head -n 1)"; }
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/pock-sh/homebrew-tap.git" /tmp/tap
+          mkdir -p /tmp/tap/Formula
+          cat > /tmp/tap/Formula/pockd.rb <<EOF
+          class Pockd < Formula
+            desc "Fast standalone CLI & TUI for Pock Drive with rsync sync, zero-auth X-Wing P2P & Kitty previews"
+            homepage "https://drive.pock.sh"
+            version "${VER}"
+            license "MIT"
+            on_macos do
+              on_arm do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pockd-darwin-arm64"
+                sha256 "$(sha_of pockd-darwin-arm64)"
+              end
+              on_intel do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pockd-darwin-amd64"
+                sha256 "$(sha_of pockd-darwin-amd64)"
+              end
+            end
+            on_linux do
+              on_arm do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pockd-linux-arm64"
+                sha256 "$(sha_of pockd-linux-arm64)"
+              end
+              on_intel do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pockd-linux-amd64"
+                sha256 "$(sha_of pockd-linux-amd64)"
+              end
+            end
+            def install
+              bin.install Dir["pockd-*"].first => "pockd"
+            end
+            test do
+              assert_match "pockd", shell_output("#{bin}/pockd version")
+            end
+          end
+          EOF
+          cat > /tmp/tap/Formula/pock-drive.rb <<EOF
+          class PockDrive < Formula
+            desc "Sovereign self-hosted GPU-accelerated cloud drive with Ed25519 federation & PQ P2P"
+            homepage "https://drive.pock.sh"
+            version "${VER}"
+            license "MIT"
+            on_macos do
+              on_arm do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pock-drive-darwin-arm64"
+                sha256 "$(sha_of pock-drive-darwin-arm64)"
+              end
+              on_intel do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pock-drive-darwin-amd64"
+                sha256 "$(sha_of pock-drive-darwin-amd64)"
+              end
+            end
+            on_linux do
+              on_arm do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pock-drive-linux-arm64"
+                sha256 "$(sha_of pock-drive-linux-arm64)"
+              end
+              on_intel do
+                url "https://github.com/pock-sh/pock-drive/releases/download/v${VER}/pock-drive-linux-amd64"
+                sha256 "$(sha_of pock-drive-linux-amd64)"
+              end
+            end
+            def install
+              bin.install Dir["pock-drive-*"].first => "pock-drive"
+            end
+            service do
+              run [opt_bin/"pock-drive", "serve"]
+              keep_alive true
+              working_dir var/"pock-drive"
+              log_path var/"log/pock-drive.log"
+              error_log_path var/"log/pock-drive.log"
+            end
+            test do
+              assert_match "pock-drive", shell_output("#{bin}/pock-drive --help")
+            end
+          end
+          EOF
+          cd /tmp/tap
+          git config user.name "pock-bot"
+          git config user.email "bot@pock.sh"
+          git add Formula/pockd.rb Formula/pock-drive.rb
+          git diff --cached --quiet || (git commit -m "chore: bump pockd & pock-drive to v${VER}" && git push origin main)

@@ -1,0 +1,126 @@
+/* Managed folders: a service owns the folder's structure
+ * (components/ManagedFolder.tsx, docs/api.md "Managed folders").
+ * Built from the theme tokens, so light and dark follow them. */
+
+/* The list/grid tag beside a managed folder's name. */
+.mf-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--info-wash);
+  color: var(--ink-2);
+}
+.card-meta .mf-mark {
+  width: 16px;
+  height: 16px;
+}
+
+/* The note at the top of the folder. */
+.mf-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  background: var(--info-wash);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.mf-banner > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink-2);
+}
+.mf-banner.is-yours {
+  background: var(--sheet-2);
+}
+.mf-banner-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.mf-banner p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mf-message {
+  margin: 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--rule-strong);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mf-sub {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+/* The details panel row. */
+.mf-row dd {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* Admin › Services: every managed folder. */
+.mf-admin {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+}
+.mf-admin h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.mf-admin ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mf-admin li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-s);
+  background: var(--sheet);
+}
+.mf-admin .mf-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.mf-admin .mf-who {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.mf-admin .mf-message {
+  flex-basis: 100%;
+}
+
+@media (max-width: 640px) {
+  .mf-banner {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+}
+
+@media (forced-colors: active) {
+  .mf-mark,
+  .mf-banner {
+    border: 1px solid CanvasText;
+  }
+}

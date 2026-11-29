@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#1b1a19">
+  <link rel="icon" href="data:,">
+  <title>Pock Drive Component Studio</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1b1a19;
+      color: #f6f4f2;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+    }
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      padding: 24px;
+    }
+    .spinner {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      border: 2px solid rgba(20, 220, 148, 0.22);
+      border-top-color: #14dc94;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .sub { color: #88847f; font-size: 13px; max-width: 420px; }
+    #reload-pill {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%) translateY(12px);
+      opacity: 0;
+      pointer-events: none;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: #22211f;
+      color: #f6f4f2;
+      border: 1px solid #393633;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(17, 22, 34, 0.22);
+      transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 9999;
+    }
+    #reload-pill.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div id="loading" role="status">
+    <div class="spinner"></div>
+    <div id="loading-title">Opening Pock Drive Studio</div>
+    <div id="loading-sub" class="sub">Initializing WebGPU canvas</div>
+  </div>
+  <div id="reload-pill">New build ready, updating...</div>
+  <script type="module">
+    import init from './pock_showcase.js';
+    window.addEventListener('contextmenu', e => e.preventDefault());
+    // Prevent Tab / Shift+Tab from moving browser DOM focus off GPUI's hidden IME mirror
+    // textarea into browser chrome. Runs in bubble phase AFTER GPUI handles the keystroke.
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+      }
+    });
+    const loading = document.querySelector('#loading');
+    const title = document.querySelector('#loading-title');
+    const sub = document.querySelector('#loading-sub');
+    const pill = document.querySelector('#reload-pill');
+
+    // Live auto-reload when a new WASM build lands on the server
+    let knownVersion = null;
+    async function pollVersion() {
+      try {
+        const res = await fetch('/__version', { cache: 'no-store' });
+        if (!res.ok) return;
+        const { version } = await res.json();
+        if (!version) return;
+        if (knownVersion === null) {
+          knownVersion = version;
+        } else if (version !== knownVersion) {
+          knownVersion = version;
+          pill.classList.add('show');
+          setTimeout(() => window.location.reload(), 320);
+        }
+      } catch (_) {}
+    }
+    pollVersion();
+    setInterval(pollVersion, 1500);
+
+    try {
+      await init();
+      loading.remove();
+    } catch (err) {
+      title.textContent = 'Unable to open GPUI canvas';
+      sub.textContent = (err && err.message ? err.message : String(err))
+        + '. WebGPU requires a modern browser over HTTPS.';
+    }
+  </script>
+</body>
+</html>

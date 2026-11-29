@@ -1,0 +1,233 @@
+/* ---------- Pinned folders (sidebar), quick access ----------
+   The base .pins / .pin rules live in app.css; this adds covers, the
+   same-name parent, the row's actions button, the empty line, the
+   unavailable-pins footer and the overflow fade. Tokens only. */
+
+/* Fixed box so covers loading never shift the row. */
+.pin-cover {
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  overflow: hidden;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--rule);
+}
+/* The cover is the row's first span: it must not take the label's room
+   (.nav-item > span:first-of-type grows). */
+.pin .nav-item > span.pin-cover {
+  flex: none;
+}
+.pin .nav-item > span.pin-cover + span {
+  flex: 1;
+}
+.pin-cover > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pin-parent {
+  color: var(--ink-3);
+  font-weight: 450;
+}
+.nav-item.is-active .pin-parent {
+  color: inherit;
+  opacity: 0.8;
+}
+
+/* Room for the actions button at the row's end. */
+.pin > .nav-item {
+  padding-right: 30px;
+}
+.pin-more {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  /* --ink-3 on the navy frame is too faint for a thin glyph. */
+  color: var(--ink);
+  cursor: pointer;
+  opacity: 0;
+}
+.pin:hover > .pin-more,
+.pin:focus-within > .pin-more {
+  opacity: 1;
+}
+.pin-more:hover {
+  background: var(--frame-hover);
+  color: var(--ink);
+}
+.pin-more:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A list cut off by the sidebar's height fades at the bottom. */
+.pins-list.is-overflowing {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+}
+
+.pins-empty {
+  margin: 0 4px;
+  padding: 6px 6px;
+  border: 1px dashed transparent;
+  border-radius: var(--r-m);
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.pins-empty.is-drop {
+  border-color: var(--accent);
+  background: var(--accent-wash-strong);
+  color: var(--accent-text);
+}
+.pins-empty.is-refused {
+  border-color: var(--danger);
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.pins-hidden {
+  margin: 4px 10px 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pins-hidden .link-btn {
+  font-size: 12px;
+}
+
+/* Touch: no hover, so the actions button is always there and big enough to hit. */
+@media (pointer: coarse) {
+  .pin > .nav-item {
+    height: 44px;
+    padding-right: 46px;
+  }
+  .pin-more {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+  }
+  .pins-hidden .link-btn {
+    min-height: 44px;
+  }
+}
+
+/* ---------- Move/copy picker: pinned and recent destination chips ---------- */
+
+.picker-quick {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.picker-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.picker-quick-label {
+  flex: none;
+  width: 52px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+/* One row that scrolls sideways; the page never does. */
+.picker-chips {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.picker-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: 30px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.picker-chip:hover:not(:disabled) {
+  background: var(--sheet-3);
+}
+.picker-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.picker-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.picker-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .picker-chip {
+    height: 44px;
+  }
+}
+@media (max-width: 480px) {
+  .picker-quick-row {
+    display: grid;
+    gap: 2px;
+  }
+  .picker-quick-label {
+    width: auto;
+  }
+}
+
+/* ---------- Recent: Recently opened / Changed in the drive ---------- */
+
+.recent-tabs {
+  padding: 0 4px;
+  margin-bottom: 8px;
+}
+.recent-tabs .tab {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.recent-privacy {
+  /* In line with the tab labels above it (it sat 3px from a phone's edge). */
+  margin: 0 10px 8px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+@media (pointer: coarse) {
+  .recent-tabs .tab {
+    height: 44px;
+  }
+  .recent-privacy .link-btn {
+    min-height: 44px;
+  }
+}

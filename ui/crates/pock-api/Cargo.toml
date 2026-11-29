@@ -1,0 +1,44 @@
+[package]
+name = "pock-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlAnchorElement",
+    "HtmlInputElement",
+    "Headers",
+    "Request",
+    "RequestInit",
+    "RequestCredentials",
+    "Response",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "Blob",
+    "BlobPropertyBag",
+    "File",
+    "FileList",
+    "Url",
+    "XmlHttpRequest",
+    "XmlHttpRequestUpload",
+    "ProgressEvent",
+    "EventTarget",
+    "Storage",
+    "Location",
+    "History",
+] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+ureq = { version = "2", features = ["json", "cookies"] }

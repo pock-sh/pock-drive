@@ -1,0 +1,58 @@
+{
+  "automation_slots": 1,
+  "cursor": {
+    "horizon": 0,
+    "lag_seconds": 0,
+    "seq": 0
+  },
+  "on": true,
+  "parts": {
+    "calls": true,
+    "clicks": true,
+    "hooks": true,
+    "schedules": true
+  },
+  "slots": 2,
+  "subscriptions": [
+    {
+      "binding_id": "00000000-0000-4000-8000-000000000006",
+      "dead": 0,
+      "dropped": 0,
+      "id": "00000000-0000-4000-8000-000000000007",
+      "kind": "every",
+      "missed_ticks": 0,
+      "name": "tidy",
+      "next_at": "2026-01-01T00:00:00Z",
+      "queued": 0,
+      "script": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "path": "scripts/watcher.lua",
+        "source": "watcher",
+        "title": "Watcher"
+      },
+      "skipped_self": 0
+    },
+    {
+      "binding_id": "00000000-0000-4000-8000-000000000006",
+      "dead": 0,
+      "dropped": 0,
+      "id": "00000000-0000-4000-8000-000000000009",
+      "kind": "on",
+      "last": {
+        "at": "2026-01-01T00:00:00Z",
+        "run_id": "00000000-0000-4000-8000-000000000010",
+        "state": "succeeded"
+      },
+      "missed_ticks": 0,
+      "name": "folder.created",
+      "queued": 0,
+      "script": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "path": "scripts/watcher.lua",
+        "source": "watcher",
+        "title": "Watcher"
+      },
+      "skipped_self": 0
+    }
+  ]
+}

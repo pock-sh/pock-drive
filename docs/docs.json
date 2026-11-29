@@ -1,0 +1,182 @@
+{
+  "$comment": "The drive's documentation set. The web app renders these files at /docs/<slug> (web/src/docs), the build publishes them raw at /docs/raw/<file> with an index at /llms.txt, and tests check every file here exists, every docs/*.md is listed (or internal), and every link between them resolves. Only files in \"groups\" leave the repo: files in \"internal\" (operator and design notes) are never bundled, served raw or listed in llms.txt, and published pages may not link to them (web/src/docs/content.test.ts). Order is the reading order. A doc marked optional may not exist yet; it appears once its file does.",
+  "groups": [
+    {
+      "title": "Start",
+      "docs": [
+        {
+          "slug": "start",
+          "file": "start-here.md",
+          "title": "Start here",
+          "summary": "Base URL, tokens and scopes, errors, paging, rate limits and conditional writes: what every caller needs first."
+        },
+        {
+          "slug": "cli",
+          "file": "cli.md",
+          "title": "pockd CLI",
+          "summary": "Multi-server profiles, resumable parallel transfers, rsync-style sync, zero-auth X-Wing P2P drops, and interactive terminal UI."
+        }
+      ]
+    },
+    {
+      "title": "Guides",
+      "docs": [
+        {
+          "slug": "files",
+          "file": "guide-files.md",
+          "title": "Upload and download files",
+          "summary": "Upload in one request or in parts, replace a file only if it has not changed, download with ranges, zip folders, look inside a zip."
+        },
+        {
+          "slug": "browse-and-search",
+          "file": "guide-browse-and-search.md",
+          "title": "Browse and search",
+          "summary": "List folders, find files by path, search by words and meaning, ask a folder a question."
+        },
+        {
+          "slug": "sharing",
+          "file": "guide-sharing.md",
+          "title": "Share with people and links",
+          "summary": "Give people and groups access, make share links with passwords, expiry and uploads."
+        },
+        {
+          "slug": "tags",
+          "file": "guide-tags.md",
+          "title": "Tags",
+          "summary": "Tag files and folders, filter by tag, use rules and suggestions."
+        },
+        {
+          "slug": "webhooks",
+          "file": "guide-webhooks.md",
+          "title": "Webhooks",
+          "summary": "Get told when files change, and verify that a delivery came from the drive."
+        },
+        {
+          "slug": "services",
+          "file": "guide-services.md",
+          "title": "Service accounts and access checks",
+          "summary": "Run another service against the drive with its own identity, capabilities and tokens; ask the drive what a person may do."
+        },
+        {
+          "slug": "transforms-api",
+          "file": "guide-transforms.md",
+          "title": "Transforms and write-backs",
+          "summary": "Read generated folders, follow runs, and send changes back into a generated folder."
+        },
+        {
+          "slug": "databases",
+          "file": "guide-databases.md",
+          "title": "Databases: query and write SQLite files",
+          "summary": "Create a SQLite database in the drive, query it, change it through named statements, and follow its commits (off unless the operator enables it)."
+        },
+        {
+          "slug": "scripts",
+          "file": "guide-scripts.md",
+          "title": "Scripts: actions on folders",
+          "summary": "Write a Lua script that adds an approved, gated action to folders, and run it (off unless the operator enables it)."
+        },
+        {
+          "slug": "scripts-wizards",
+          "file": "guide-scripts-wizards.md",
+          "title": "Scripts: wizards, and actions that call actions",
+          "summary": "Ask for an action's input over several steps with a preview, and have one script run another's action."
+        },
+        {
+          "slug": "notifications",
+          "file": "guide-notifications.md",
+          "title": "Notifications",
+          "summary": "The bell: be told when a client uploads through a link, when something is shared with you, and add colleagues to a link's notifications (off unless the operator enables it)."
+        },
+        {
+          "slug": "mount",
+          "file": "guide-mount.md",
+          "title": "Mount and WebDAV",
+          "summary": "Use the drive as a disk: the Finder mount and WebDAV for Windows, macOS and scripts."
+        },
+        {
+          "slug": "mcp",
+          "file": "guide-mcp.md",
+          "title": "MCP for the drive",
+          "summary": "Connect an AI agent to the drive over MCP: setup, every tool, limits and errors."
+        },
+        {
+          "slug": "federation-and-auth",
+          "file": "federation-and-auth.md",
+          "title": "Federation, composable auth & multi-server",
+          "summary": "Ed25519 Server IDs, pock-peer:// peering, 3-step federated SSO, domain folder grants, zero-email invites, and mail plugins."
+        },
+        {
+          "slug": "mutual-backups-and-p2p",
+          "file": "mutual-backups-and-p2p.md",
+          "title": "Zero-knowledge mutual backups & post-quantum P2P",
+          "summary": "POCKBKP v1 XChaCha20-Poly1305 mutual backups with verify/restore/scheduling, plus X-Wing ML-KEM-768 WebRTC browser-to-browser P2P drops."
+        },
+        {
+          "slug": "extensions-and-search",
+          "file": "extensions-and-search.md",
+          "title": "Extension v2 pipeline, hybrid search & UMAP map",
+          "summary": "4-capability multimodal bundles, FTS5 + Gemma 2 + SigLIP2 3-way hybrid search, e-means + UMAP galaxy map, and auto-indexing worker queue."
+        },
+        {
+          "slug": "self-hosting",
+          "file": "self-hosting.md",
+          "title": "Self-hosting & production deployment",
+          "summary": "Single-binary deployment on macOS/Linux, live host mounts, BYO OIDC, mail plugins, local ML sidecars, and reverse proxy setup."
+        },
+        {
+          "slug": "press-kit",
+          "file": "press-kit.md",
+          "title": "Visual press kit & marketing gallery",
+          "summary": "Retina @2x product screenshots, studio press frames, and editorial hero artwork."
+        },
+        {
+          "slug": "plugins",
+          "file": "plugins.md",
+          "title": "Plugins and folder bindings",
+          "summary": "Reusable plugin definitions, folder-scoped bindings, quick actions and nested pinning."
+        }
+      ]
+    },
+    {
+      "title": "Reference",
+      "docs": [
+        {
+          "slug": "api",
+          "file": "api.md",
+          "title": "HTTP API reference",
+          "summary": "Every endpoint, grouped by resource, with fields, results and errors."
+        },
+        {
+          "slug": "api-extensions",
+          "file": "api-extensions.md",
+          "title": "API reference: plugins, workers, federation and accounts",
+          "summary": "Plugin bindings, extensions, the worker mesh, photos, backups, system update, federation, peer-to-peer transfer, vault folders, local accounts and passkeys."
+        },
+        {
+          "slug": "databases-reference",
+          "file": "databases.md",
+          "title": "Databases reference",
+          "summary": "Every database route and shape, permissions, events, limits, safety and errors (off unless DRIVE_DATABASES=1)."
+        },
+        {
+          "slug": "scripts-automation",
+          "file": "scripts-automation.md",
+          "title": "Scripts: hooks and schedules",
+          "summary": "Scripts that run on their own when something changes or on a timetable, their own events, chains, delivery and the admin routes (off unless the operator enables it)."
+        }
+      ]
+    }
+  ],
+  "internal": [
+    "search.md",
+    "indexing.md",
+    "transforms.md",
+    "transforms-worker-contract.md",
+    "mount.md",
+    "archive-tiers.md",
+    "viewers.md",
+    "client-releases.md",
+    "scripts.md",
+    "scripts-v2-spec.md"
+  ]
+}

@@ -1,0 +1,512 @@
+/* Admin › Transforms › a transform's graph view (TransformCanvas.tsx): a
+ * palette, the React Flow canvas, and a side panel with the form's fields.
+ * Tokens only (tokens.css), so light and dark follow the app. Loaded with the
+ * graph view, not with the rest of the admin screens. */
+
+.tfc {
+  --tfc-h: clamp(440px, calc(100vh - 320px), 820px);
+  --tfc-palette-w: 176px;
+  --tfc-panel-w: clamp(260px, 32%, 340px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+.tfc.has-palette {
+  grid-template-columns: var(--tfc-palette-w) minmax(0, 1fr);
+}
+.tfc.has-panel {
+  grid-template-columns: minmax(0, 1fr) var(--tfc-panel-w);
+}
+.tfc.has-palette.has-panel {
+  grid-template-columns: var(--tfc-palette-w) minmax(0, 1fr) var(--tfc-panel-w);
+}
+
+/* ---------- Palette ---------- */
+
+.tfc-palette {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  max-height: var(--tfc-h);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-l);
+  background: var(--sheet);
+}
+.tfc-palette .tf-sub {
+  margin: 4px 0 0;
+}
+.tfc-palette-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tfc-none {
+  margin: 0;
+  font-size: 12.5px;
+}
+.tfc-provider ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tfc-provider-name {
+  display: flex;
+  align-items: center;
+  margin: 0 0 4px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.tfc-op {
+  display: grid;
+  width: 100%;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.tfc-op:hover {
+  border-color: var(--rule);
+  background: var(--sheet-2);
+}
+.tfc-op:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.tfc-op-name {
+  font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.tfc-op-ports {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+/* ---------- Stage ---------- */
+
+.tfc-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.tfc-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.tfc-hint {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tfc-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-m);
+  background: var(--warn-wash);
+  color: var(--warn);
+  font-size: 12.5px;
+}
+.tfc-note > svg {
+  flex: none;
+}
+/* What a canvas edit changed about how a step runs, with Undo: news, not a warning. */
+.tfc-each-note {
+  padding: 3px 4px 3px 10px;
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.tfc-each-note > span {
+  flex: 1;
+  min-width: 0;
+}
+.tfc-refusal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 3px 4px 3px 10px;
+  border-radius: var(--r-m);
+  background: var(--danger-wash);
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.tfc-flow {
+  height: var(--tfc-h);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-l);
+  overflow: hidden;
+  background: var(--sheet-2);
+}
+.tfc-flow .react-flow {
+  --xy-background-color: var(--sheet-2);
+  --xy-background-pattern-dots-color: var(--rule-strong);
+  --xy-edge-stroke: var(--ink-3);
+  --xy-edge-stroke-width: 1.5;
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 2;
+  --xy-handle-background-color: var(--sheet);
+  --xy-handle-border-color: var(--ink-3);
+  --xy-selection-background-color: var(--accent-wash);
+  --xy-selection-border: 1px dotted var(--accent);
+  --xy-controls-button-background-color: var(--sheet);
+  --xy-controls-button-background-color-hover: var(--sheet-3);
+  --xy-controls-button-color: var(--ink-2);
+  --xy-controls-button-color-hover: var(--ink);
+  --xy-controls-button-border-color: var(--rule);
+  --xy-controls-box-shadow: var(--shadow-pop);
+  --xy-attribution-background-color: transparent;
+  color: var(--ink);
+  font-family: var(--font);
+}
+.tfc-flow .react-flow__controls {
+  border-radius: var(--r-m);
+  overflow: hidden;
+}
+.tfc-flow .react-flow__controls-button {
+  width: 26px;
+  height: 26px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--ink-2);
+}
+.tfc-flow .react-flow__controls-button:hover {
+  background: var(--sheet-3);
+  color: var(--ink);
+}
+.tfc-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}
+.tfc-flow .react-flow__attribution {
+  color: var(--ink-3);
+  font-size: 10px;
+}
+.tfc-flow .react-flow__attribution a {
+  color: inherit;
+}
+
+/* Wires: solid for one file, doubled weight for many, dashed for a probe. */
+.tfc-flow .react-flow__edge.is-set .react-flow__edge-path {
+  stroke-width: 3;
+}
+.tfc-flow .react-flow__edge.is-probe .react-flow__edge-path {
+  stroke-dasharray: 5 4;
+}
+.tfc-flow .react-flow__edge.has-problem .react-flow__edge-path {
+  stroke: var(--danger);
+}
+.tfc-flow .react-flow__edge.selected .react-flow__edge-path,
+.tfc-flow .react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.tfc-connection {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.tfc-connection.is-invalid {
+  stroke: var(--danger);
+  stroke-dasharray: 4 4;
+}
+
+/* ---------- Nodes ---------- */
+
+.tfc-flow .react-flow__node {
+  border-radius: var(--r-l);
+}
+.tfc-flow .react-flow__node:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.tfc-node {
+  width: 240px;
+  padding: 10px 0 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-l);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+  font-size: 12.5px;
+  cursor: grab;
+}
+.tfc-node.is-input {
+  border-left: 3px solid var(--accent);
+}
+.tfc-node.is-output {
+  border-right: 3px solid var(--accent);
+}
+.tfc-node.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-wash-strong), var(--shadow-pop);
+}
+.tfc-node.has-problem {
+  border-color: var(--danger);
+}
+.tfc-node.has-problem.is-selected {
+  box-shadow: 0 0 0 2px var(--danger-wash), var(--shadow-pop);
+}
+.tfc-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 12px;
+}
+.tfc-node-tag {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tfc-node-tag .badge {
+  margin-left: 6px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.tfc-node-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--danger);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tfc-node-title {
+  margin-top: 2px;
+  padding: 0 12px;
+  overflow: hidden;
+  font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tfc-node-sub {
+  padding: 0 12px;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tfc-node-sub code {
+  font-size: 11.5px;
+}
+.tfc-node-problems {
+  margin: 6px 12px 0;
+  padding: 4px 8px;
+  border-radius: var(--r-s);
+  background: var(--danger-wash);
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.35;
+  list-style: none;
+}
+.tfc-ports {
+  display: flex;
+  justify-content: space-between;
+  gap: 0 4px;
+  margin-top: 8px;
+}
+.tfc-ports-col {
+  display: grid;
+  flex: 0 1 auto;
+  align-content: start;
+  min-width: 0;
+}
+.tfc-ports-col:empty {
+  display: none;
+}
+.tfc-port {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  height: 26px;
+  padding: 5px 12px 0;
+  white-space: nowrap;
+}
+.tfc-port.is-out {
+  flex-direction: row-reverse;
+}
+.tfc-port-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 560;
+  text-overflow: ellipsis;
+}
+.tfc-port-kind {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+.tfc-port.is-unknown .tfc-port-name {
+  color: var(--warn);
+  font-style: italic;
+}
+.tfc-port.is-quiet {
+  opacity: 0.6;
+}
+.tfc-port.has-problem .tfc-port-name,
+.tfc-port-flag {
+  color: var(--danger);
+}
+.tfc-port-flag {
+  align-self: center;
+  flex: none;
+}
+
+.tfc-flow .tfc-handle {
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--ink-3);
+  background: var(--sheet);
+}
+.tfc-flow .tfc-handle.is-set {
+  width: 13px;
+  height: 13px;
+  border-width: 3px;
+  border-style: double;
+}
+.tfc-port.is-connected .tfc-handle {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.tfc-port.has-problem .tfc-handle {
+  border-color: var(--danger);
+}
+.tfc-port.has-problem.is-connected .tfc-handle {
+  background: var(--danger);
+}
+/* While dragging a wire: where it may go, and where it may not. */
+.tfc-flow .tfc-handle.connectingto {
+  border-color: var(--danger);
+  background: var(--danger-wash);
+}
+.tfc-flow .tfc-handle.connectingto.valid,
+.tfc-flow .tfc-handle.valid {
+  border-color: var(--accent);
+  background: var(--accent-wash-strong);
+}
+.tfc-flow .react-flow__handle-left {
+  left: 0;
+}
+.tfc-flow .react-flow__handle-right {
+  right: 0;
+}
+
+/* ---------- Side panel: the form's own rows, one column ---------- */
+
+.tfc-panel {
+  display: grid;
+  align-content: start;
+  max-height: calc(var(--tfc-h) + 40px);
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-l);
+  background: var(--sheet);
+}
+.tfc-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.tfc-panel-head .tf-sub {
+  margin: 0;
+}
+.tfc-panel-body {
+  min-width: 0;
+}
+.tfc-panel-body .tf-row,
+.tfc-panel-body .tf-step {
+  grid-template-columns: minmax(0, 1fr);
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.tfc-panel-body .tf-row > *,
+.tfc-panel-body .tf-input-row > .field:nth-of-type(n),
+.tfc-panel-body .tf-output-row > .field {
+  grid-column: 1 / -1;
+  grid-row: auto;
+}
+.tfc-panel-body .tf-step-head {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 14px 0;
+}
+.tfc-panel-body .tf-step-head > .field:nth-of-type(n) {
+  grid-column: 1;
+  grid-row: auto;
+}
+.tfc-panel-body .tf-step-meta {
+  margin: 8px 14px 0;
+}
+.tfc-panel-body .tf-step-body {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 14px 14px;
+}
+.tfc-panel-body .tf-row-wide {
+  max-width: none;
+}
+
+/* ---------- Narrow screens: palette above, panel below ---------- */
+
+@media (max-width: 1100px) {
+  .tfc,
+  .tfc.has-palette,
+  .tfc.has-panel,
+  .tfc.has-palette.has-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tfc-palette {
+    max-height: none;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  }
+  .tfc-palette > .tf-sub,
+  .tfc-palette-add {
+    grid-column: 1 / -1;
+  }
+  .tfc-panel {
+    max-height: none;
+  }
+}
+@media (max-width: 640px) {
+  .tfc {
+    --tfc-h: 60vh;
+  }
+  .tfc-hint {
+    display: none;
+  }
+}

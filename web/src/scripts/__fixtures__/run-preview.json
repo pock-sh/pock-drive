@@ -1,0 +1,85 @@
+{
+  "binding_id": "00000000-0000-4000-8000-000000000012",
+  "caller": {
+    "id": "00000000-0000-4000-8000-000000000016",
+    "name": "Carl (member)"
+  },
+  "calls": [],
+  "counts": {},
+  "dry_run": true,
+  "duration_ms": 0,
+  "entry": "create",
+  "error": null,
+  "finished_at": "2026-01-01T00:00:00Z",
+  "folder_id": "00000000-0000-4000-8000-000000000003",
+  "id": "00000000-0000-4000-8000-000000000023",
+  "input": {
+    "floors": 93,
+    "home": "00000000-0000-4000-8000-000000000003",
+    "kind": "tower",
+    "name": "Stark",
+    "site": {
+      "country": "US",
+      "label": "Avengers Tower",
+      "lat": 40.7536,
+      "line1": "200 Park Avenue",
+      "locality": "New York",
+      "lon": -73.9764,
+      "pin_source": "geocoder:nominatim",
+      "postcode": "10166",
+      "region": "NY"
+    }
+  },
+  "key": "00000000-0000-4000-8000-000000000023",
+  "log": [],
+  "log_dropped": 0,
+  "peak_rss_kib": null,
+  "plan": {
+    "counts": {
+      "drive.folders.ensure": 1
+    },
+    "items": [
+      {
+        "op": "drive.folders.ensure",
+        "result": "plan:1",
+        "seq": 0,
+        "summary": "Create the folder “Stark” in “Avengers Tower”",
+        "target": {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "name": "Avengers Tower",
+          "path": ""
+        }
+      }
+    ],
+    "sentence": "This will create a folder."
+  },
+  "queued_at": "2026-01-01T00:00:00Z",
+  "redacted": true,
+  "result": {
+    "input": {
+      "floors": 93,
+      "home": "00000000-0000-4000-8000-000000000003",
+      "kind": "tower",
+      "name": "Stark",
+      "site": {
+        "country": "US",
+        "label": "Avengers Tower",
+        "lat": 40.7536,
+        "line1": "200 Park Avenue",
+        "locality": "New York",
+        "lon": -73.9764,
+        "pin_source": "geocoder:nominatim",
+        "postcode": "10166",
+        "region": "NY"
+      }
+    },
+    "made": "plan:1"
+  },
+  "revealed": [],
+  "script_id": "00000000-0000-4000-8000-000000000013",
+  "started_at": "2026-01-01T00:00:00Z",
+  "state": "succeeded",
+  "trigger": "click",
+  "version_id": "00000000-0000-4000-8000-000000000022",
+  "writes": []
+}

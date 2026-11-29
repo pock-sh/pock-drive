@@ -1,0 +1,53 @@
+[package]
+name = "pock-app"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+qrcodegen = "1.8"
+pock-ui = { path = "../pock-ui" }
+pock-api = { path = "../pock-api" }
+pock-core = { git = "https://github.com/pock-sh/pock-crypto-core", rev = "a6b46a8" }
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui_ce_elements.workspace = true
+web-time.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+smallvec = "1"
+image = { version = "0.25", default-features = false }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+pock-core = { git = "https://github.com/pock-sh/pock-crypto-core", rev = "a6b46a8", features = ["wasm"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlInputElement",
+    "File",
+    "FileList",
+    "FilePropertyBag",
+    "Blob",
+    "BlobPropertyBag",
+    "DragEvent",
+    "DataTransfer",
+    "Event",
+    "Storage",
+    "Location",
+    "History",
+    "Navigator",
+    "Clipboard",
+    "MediaQueryList",
+] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["webp"] }
+ureq = { version = "2", features = ["json", "cookies"] }

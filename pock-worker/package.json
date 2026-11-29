@@ -1,0 +1,14 @@
+{
+  "name": "pock-worker",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Unified Psychoscript + hardware capability worker for Pock Drive (Native / Remote / Lambda / Firecracker / Web)",
+  "scripts": {
+    "daemon": "node src/cli.ts daemon",
+    "oneshot": "node src/cli.ts oneshot"
+  },
+  "dependencies": {
+    "psychoscript": "^0.3.0"
+  }
+}

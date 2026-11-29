@@ -1,0 +1,11 @@
+{
+  "about": "Unmodified default release tarballs from the pointcloud-web release directory. file: dependencies like vendor/mdl-web. Browser-only readers and three adapter; G-PCC is disabled and dist-gpcc is absent.",
+  "source": "pointcloud-web main b41c7f4",
+  "license": "MIT OR Apache-2.0 (both license texts and third-party notices are inside the tarballs)",
+  "sha256": {
+    "pointcloud-web-0.1.0.tgz": "cec4d82b0ed45e6e1d497aed36e1c0e482efd474b4bf8bed8e163b41e8dd67de",
+    "pointcloud-three-0.1.0.tgz": "171512b109d3c9d4318395565a27a2a34f56fdcd32dd77159d9ce1ef718ae5bf"
+  },
+  "adaptedExamples": ["src/lib/pointcloudScene.ts", "src/components/PointCloudViewer.tsx", "scripts/pointcloud-splat-fixtures.mjs"],
+  "exampleOrigin": "pointcloud-web b41c7f4 examples/react-vite/src/PointCloudView.tsx, examples/shared/progressive-cloud.js, packages/pointcloud-three/test/splat-fixtures.js (MIT OR Apache-2.0)"
+}

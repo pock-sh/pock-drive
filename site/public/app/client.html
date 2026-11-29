@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0A0B0D" />
+  <title>Pock Drive Online Client</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/pock-drive-logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script defer src="/app/p2p-bridge.js"></script>
+  <script defer src="/app/passkey-bridge.js"></script>
+  <style>
+    :root {
+      --bg: #0A0B0D;
+      --surface: #111317;
+      --surface-hi: #181B22;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #F3F5F7;
+      --muted: #9BA3B0;
+      --accent: #10B981;
+      --accent-hi: #34D399;
+      --accent-ink: #042117;
+      --font-sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; height: 100dvh; overflow: hidden;
+      background:
+        radial-gradient(900px 520px at 50% -100px, rgba(16, 185, 129, 0.14), transparent 70%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    canvas { display: block; width: 100%; height: 100%; outline: none; }
+    #pock-file-picker { display: none; }
+
+    .top-back {
+      position: fixed; top: 20px; left: 24px; z-index: 60;
+      display: inline-flex; align-items: center; gap: 8px;
+      color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500;
+      transition: color 160ms ease;
+    }
+    .top-back:hover { color: var(--text); }
+
+    /* Server Picker Gateway */
+    #picker {
+      position: fixed; inset: 0; z-index: 55;
+      display: flex; align-items: center; justify-content: center;
+      padding: 24px; overflow-y: auto;
+    }
+    .gate-card {
+      width: 100%; max-width: 460px;
+      background: rgba(17, 19, 23, 0.94);
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      padding: 28px;
+      box-shadow: 0 32px 84px rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(20px);
+    }
+    .gate-head {
+      display: flex; align-items: center; gap: 12px;
+      margin-bottom: 18px;
+    }
+    .gate-head img { width: 38px; height: 38px; border-radius: 9px; }
+    .gate-head h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.025em; }
+    .gate-head p { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+
+    .field-label {
+      display: block; font-size: 13px; font-weight: 500; color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .url-row {
+      display: flex; gap: 8px; margin-bottom: 12px;
+    }
+    .url-input {
+      flex: 1; min-width: 0;
+      padding: 11px 13px; border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg); color: var(--text);
+      font-family: var(--font-mono); font-size: 13.5px;
+      outline: none;
+      transition: border-color 160ms ease;
+    }
+    .url-input:focus { border-color: var(--accent); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      border-radius: 10px; font-family: inherit; font-size: 14px; font-weight: 600;
+      padding: 11px 18px; cursor: pointer; border: 1px solid transparent;
+      transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+      white-space: nowrap;
+    }
+    .btn-primary { background: var(--accent); color: var(--accent-ink); }
+    .btn-primary:hover { background: var(--accent-hi); transform: translateY(-1px); }
+    .btn-secondary {
+      width: 100%; background: var(--surface-hi); color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .btn-secondary:hover { border-color: rgba(255,255,255,0.28); }
+    .err-msg {
+      display: none; margin-bottom: 12px; padding: 10px 12px; border-radius: 9px;
+      background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #FCA5A5; font-size: 13px;
+    }
+    .recent-wrap { margin: 14px 0 6px; display: none; }
+    .recent-list { display: flex; flex-direction: column; gap: 6px; }
+    .recent-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 12px; border-radius: 9px; background: var(--bg);
+      border: 1px solid var(--border); font-family: var(--font-mono); font-size: 12.5px;
+      color: var(--text); cursor: pointer;
+      transition: border-color 160ms ease;
+    }
+    .recent-item:hover { border-color: var(--accent); }
+    .recent-rm {
+      border: 0; background: transparent; color: var(--muted); font-size: 15px;
+      padding: 0 4px; cursor: pointer;
+    }
+    .recent-rm:hover { color: var(--text); }
+
+    .divider {
+      display: flex; align-items: center; gap: 12px;
+      margin: 20px 0; color: var(--muted); font-size: 12.5px;
+    }
+    .divider::before, .divider::after {
+      content: ""; flex: 1; height: 1px; background: var(--border);
+    }
+    .sandbox-hint {
+      font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.5;
+    }
+
+    /* Boot screen */
+    #boot {
+      position: fixed; inset: 0; z-index: 50;
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; padding: 24px; text-align: center; background: var(--bg);
+    }
+    .boot-logo { width: 44px; height: 44px; border-radius: 10px; }
+    .boot-title { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+    .boot-status { font-size: 14px; color: var(--muted); max-width: 440px; }
+    .boot-bar {
+      width: 220px; height: 3px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); overflow: hidden;
+    }
+    .boot-fill {
+      height: 100%; width: 22%; border-radius: 999px; background: var(--accent);
+      transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .boot-actions {
+      display: none; gap: 10px; margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <input id="pock-file-picker" type="file" multiple />
+  <a id="top-back" class="top-back" href="/">Back to drive.pock.sh</a>
+
+  <div id="picker">
+    <div class="gate-card">
+      <div class="gate-head">
+        <img src="/assets/pock-drive-logo.svg" alt="Pock Drive" />
+        <div>
+          <h1>Connect to Pock Drive</h1>
+          <p>Enter your self-hosted server URL or explore in a local browser sandbox.</p>
+        </div>
+      </div>
+
+      <form id="server-form">
+        <label class="field-label" for="server-url">Self-hosted server URL</label>
+        <div id="gate-err" class="err-msg"></div>
+        <div class="url-row">
+          <input id="server-url" class="url-input" type="url" placeholder="https://drive.yourdomain.com" autocomplete="url" />
+          <button class="btn btn-primary" type="submit">Connect</button>
+        </div>
+      </form>
+
+      <div id="recent-wrap" class="recent-wrap">
+        <span class="field-label">Recent servers</span>
+        <div id="recent-list" class="recent-list"></div>
+      </div>
+
+      <div class="divider">or try without a server</div>
+
+      <button id="sandbox-btn" class="btn btn-secondary" type="button">Launch local browser sandbox</button>
+      <p class="sandbox-hint">Boots the real Go + SQLite WASM server directly inside your browser with IndexedDB storage and automatic demo sign-in. Nothing leaves your device.</p>
+    </div>
+  </div>
+
+  <div id="boot">
+    <img class="boot-logo" src="/assets/pock-drive-logo.svg" alt="Pock Drive" />
+    <div id="boot-title" class="boot-title">Pock Drive</div>
+    <div id="boot-status" class="boot-status">Preparing workspace...</div>
+    <div class="boot-bar"><div id="boot-fill" class="boot-fill"></div></div>
+    <div id="boot-actions" class="boot-actions">
+      <button id="boot-switch-btn" class="btn btn-secondary" type="button">Choose another server</button>
+    </div>
+  </div>
+
+  <script type="module">
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) e.preventDefault();
+    });
+
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault(); dragDepth += 1;
+      if (window.__pockDragState) window.__pockDragState(true);
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault(); dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0 && window.__pockDragState) window.__pockDragState(false);
+    });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault(); dragDepth = 0;
+      if (window.__pockDragState) window.__pockDragState(false);
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length > 0 && window.__pockDropFiles) window.__pockDropFiles(files);
+    });
+
+    const pickerInput = document.getElementById('pock-file-picker');
+    pickerInput.addEventListener('change', () => {
+      if (pickerInput.files && pickerInput.files.length > 0 && window.__pockDropFiles) {
+        window.__pockDropFiles(pickerInput.files);
+      }
+      pickerInput.value = '';
+    });
+
+    const KEY_SERVER = 'pock_online_server';
+    const KEY_MODE = 'pock_online_mode';
+    const KEY_RECENTS = 'pock_online_recents';
+
+    const pickerEl = document.getElementById('picker');
+    const bootEl = document.getElementById('boot');
+    const bootTitle = document.getElementById('boot-title');
+    const bootStatus = document.getElementById('boot-status');
+    const bootFill = document.getElementById('boot-fill');
+    const bootActions = document.getElementById('boot-actions');
+    const gateErr = document.getElementById('gate-err');
+    const urlInput = document.getElementById('server-url');
+
+    const setProgress = (pct, msg) => {
+      if (bootFill) bootFill.style.width = pct + '%';
+      if (bootStatus) bootStatus.textContent = msg;
+    };
+
+    function showGateError(msg) {
+      gateErr.textContent = msg;
+      gateErr.style.display = 'block';
+    }
+
+    function normalizeServerUrl(raw) {
+      let s = (raw || '').trim();
+      if (!s) return '';
+      if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+      try {
+        const u = new URL(s);
+        return u.origin;
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function loadRecents() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(KEY_RECENTS) || '[]');
+        return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.startsWith('http')) : [];
+      } catch (_) { return []; }
+    }
+
+    function saveRecent(origin) {
+      const next = [origin, ...loadRecents().filter((u) => u !== origin)].slice(0, 5);
+      try { localStorage.setItem(KEY_RECENTS, JSON.stringify(next)); } catch (_) {}
+    }
+
+    function renderRecents() {
+      const list = loadRecents();
+      const wrap = document.getElementById('recent-wrap');
+      const box = document.getElementById('recent-list');
+      if (!list.length) { wrap.style.display = 'none'; return; }
+      wrap.style.display = 'block';
+      box.innerHTML = '';
+      list.forEach((origin) => {
+        const row = document.createElement('div');
+        row.className = 'recent-item';
+        const span = document.createElement('span');
+        span.textContent = origin.replace(/^https?:\/\//, '');
+        const rm = document.createElement('button');
+        rm.className = 'recent-rm';
+        rm.type = 'button';
+        rm.textContent = '×';
+        rm.title = 'Remove';
+        rm.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const filtered = loadRecents().filter((u) => u !== origin);
+          localStorage.setItem(KEY_RECENTS, JSON.stringify(filtered));
+          renderRecents();
+        });
+        row.appendChild(span);
+        row.appendChild(rm);
+        row.addEventListener('click', () => connectRemote(origin));
+        box.appendChild(row);
+      });
+    }
+
+    async function unregisterSandboxSW() {
+      if (!('serviceWorker' in navigator)) return;
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      } catch (_) {}
+    }
+
+    async function bootGpuiClient() {
+      setProgress(65, 'Downloading WebGPU interface...');
+      const [wasmMod, gzResp] = await Promise.all([
+        import('/app/pock_app.js'),
+        fetch('/app/pock_app_bg.wasm.gz'),
+      ]);
+      if (!gzResp.ok) throw new Error('Failed to load WebGPU bundle (' + gzResp.status + ')');
+      setProgress(88, 'Initializing WebGPU canvas...');
+      const wasmResp = new Response(
+        gzResp.body.pipeThrough(new DecompressionStream('gzip')),
+        { headers: { 'Content-Type': 'application/wasm' } }
+      );
+      await wasmMod.default(wasmResp);
+      setProgress(100, 'Ready');
+      bootEl.remove();
+      document.getElementById('top-back')?.remove();
+      wasmMod.start_app();
+    }
+
+    async function connectRemote(rawUrl) {
+      const origin = normalizeServerUrl(rawUrl);
+      if (!origin) {
+        showGateError('Enter a valid server URL, such as https://drive.yourdomain.com');
+        return;
+      }
+      gateErr.style.display = 'none';
+      pickerEl.style.display = 'none';
+      bootEl.style.display = 'flex';
+      bootTitle.textContent = origin.replace(/^https?:\/\//, '');
+      setProgress(25, 'Connecting to ' + origin + '...');
+
+      try {
+        saveRecent(origin);
+        localStorage.setItem(KEY_SERVER, origin);
+        localStorage.setItem(KEY_MODE, 'remote');
+        await unregisterSandboxSW();
+        await bootGpuiClient();
+      } catch (err) {
+        bootStatus.textContent = 'Could not launch client: ' + String(err && err.message ? err.message : err);
+        bootStatus.style.color = '#FCA5A5';
+        bootActions.style.display = 'flex';
+      }
+    }
+
+    async function launchSandbox() {
+      pickerEl.style.display = 'none';
+      bootEl.style.display = 'flex';
+      bootTitle.textContent = 'Pock Drive Local Sandbox';
+      setProgress(20, 'Registering in-browser Go and SQLite engine...');
+
+      try {
+        localStorage.removeItem(KEY_SERVER);
+        localStorage.setItem(KEY_MODE, 'sandbox');
+        if (!('serviceWorker' in navigator)) {
+          throw new Error('Service Workers require HTTPS.');
+        }
+        await navigator.serviceWorker.register('/app-sw.js', { scope: '/' });
+        await navigator.serviceWorker.ready;
+        if (!navigator.serviceWorker.controller) {
+          await new Promise((resolve) => {
+            navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+          });
+        }
+        setProgress(44, 'Booting Go API and IndexedDB storage...');
+        const health = await fetch('/healthz');
+        if (!health.ok) throw new Error('Sandbox engine health check failed (' + health.status + ')');
+
+        // Auto-authenticate into the local browser sandbox so visitors land directly inside the workspace
+        setProgress(54, 'Signing into local sandbox workspace...');
+        const me = await fetch('/api/v1/me');
+        if (me.status === 401) {
+          await fetch('/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: 'admin', password: 'pockdrive' }),
+          });
+        }
+
+        await bootGpuiClient();
+      } catch (err) {
+        bootStatus.textContent = 'Could not launch local sandbox: ' + String(err && err.message ? err.message : err);
+        bootStatus.style.color = '#FCA5A5';
+        bootActions.style.display = 'flex';
+      }
+    }
+
+    document.getElementById('server-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      connectRemote(urlInput.value);
+    });
+    document.getElementById('sandbox-btn').addEventListener('click', () => launchSandbox());
+    document.getElementById('boot-switch-btn').addEventListener('click', () => {
+      localStorage.removeItem(KEY_SERVER);
+      localStorage.removeItem(KEY_MODE);
+      window.location.href = '/app?choose=1';
+    });
+
+    renderRecents();
+
+    // Smart entry routing:
+    // - `/try` or `?mode=sandbox` -> launch auto-signed-in local browser sandbox immediately
+    // - `?server=https://...` -> connect straight to that server
+    // - `?choose=1` -> always show server picker
+    // - Returning user with saved remote server -> reconnect directly
+    // - Fresh visit to `/app` -> show Server Picker BEFORE auth!
+    const params = new URLSearchParams(window.location.search);
+    const paramServer = params.get('server');
+    const forceChoose = params.get('choose') === '1';
+    const isTryPath = window.location.pathname === '/try' || params.get('mode') === 'sandbox';
+
+    if (forceChoose) {
+      localStorage.removeItem(KEY_SERVER);
+      localStorage.removeItem(KEY_MODE);
+    } else if (paramServer) {
+      connectRemote(paramServer);
+    } else if (isTryPath) {
+      launchSandbox();
+    } else if (localStorage.getItem(KEY_MODE) === 'remote' && localStorage.getItem(KEY_SERVER)) {
+      connectRemote(localStorage.getItem(KEY_SERVER));
+    }
+  </script>
+</body>
+</html>

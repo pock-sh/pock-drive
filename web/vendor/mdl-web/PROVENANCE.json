@@ -1,0 +1,18 @@
+{
+  "about": "mdl-web release tarballs, unchanged, from the mdl session's ~/mdl-inbox/dist-v0.1.9/ (SHA256SUMS here). core and three install as file: dependencies; omni-core (BSD-3 Omni core MDL modules: OmniPBR, OmniGlass, OmniSurface and their ::nvidia deps, with LICENSE.md and PROVENANCE.md inside) is served from the tarball as the MDL compiler's search roots (vite.config.ts, mdlOmniCore). No vMaterials or Kit library MDL is bundled: those load at runtime from the user's drive files or the public URLs the records carry.",
+  "repo": "github.com/Nano112/mdl-web",
+  "tag": "v0.1.9",
+  "commit": "5587cb32",
+  "licence": "core, three: MIT OR Apache-2.0; omni-core: BSD-3-Clause (NVIDIA, Kit 110.2 core materials 2.1.0)",
+  "wasm": {
+    "file": "package/dist/mdl_wasm_bg.wasm in mdl-web-core-0.1.9.tgz",
+    "bytes": 755119,
+    "sha256": "8882467a80eb129f95cf54a6250806ee36e84ba31e3030c75883f326598293cd",
+    "build": "unchanged since v0.1.4: rustc 1.98.0, wasm-bindgen 0.2.118, release (lto, opt-level 3), no wasm-opt"
+  },
+  "bakeWasm": {
+    "file": "package/dist/mdl_bake_bg.wasm in mdl-web-core-0.1.9.tgz",
+    "sha256": "37b6a9cd14c68fce830423f4f61514e64a1393c2c028f4b217da990c0378df58",
+    "build": "rebuilt for the BC decoder (bcdec_rs 0.2.0, MIT, LICENSE-BCDEC)"
+  }
+}

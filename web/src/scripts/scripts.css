@@ -1,0 +1,1313 @@
+/* Scripts in the web app: actions where people work, the run dialog and its
+   fields (web/src/scripts), and Admin › Scripts' additions. Built on the
+   app's tokens and components (styles/tokens.css, styles/app.css): colours
+   follow light and dark, motion follows prefers-reduced-motion (app.css). */
+
+/* --- actions in the toolbar ------------------------------------------------ */
+
+.sv-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sv-action {
+  position: relative;
+}
+/* The quiet "from a script" mark: a small code glyph tucked on the corner. */
+.sv-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-left: -2px;
+  border-radius: 999px;
+  background: var(--accent-wash);
+  color: var(--accent-text, var(--accent));
+}
+
+/* --- the run dialog -------------------------------------------------------- */
+
+.sv-run .dialog-body {
+  padding-top: 14px;
+}
+.sv-from {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.sv-from svg {
+  flex: none;
+  color: var(--accent);
+}
+.sv-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.sv-form {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.sv-step-head {
+  display: grid;
+  gap: 4px;
+}
+.sv-step-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+}
+.sv-step-title:focus,
+.sv-result-title:focus,
+.sv-preview-sentence:focus,
+.sv-working p:focus {
+  outline: none;
+}
+
+/* Progress: numbered dots joined by a rule; done steps get a tick. */
+.sv-steps {
+  display: flex;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sv-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 520;
+}
+.sv-steps li + li::before {
+  content: '';
+  flex: 0 1 28px;
+  min-width: 10px;
+  height: 1px;
+  margin-right: 0;
+  background: var(--rule-strong);
+}
+.sv-step-dot {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background 160ms var(--ease),
+    border-color 160ms var(--ease),
+    color 160ms var(--ease);
+}
+.sv-step-name {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.sv-steps li.is-on {
+  color: var(--ink);
+}
+.sv-steps li.is-on .sv-step-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.sv-steps li.is-done .sv-step-dot {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+/* Fields. */
+.sv-textarea {
+  height: auto;
+  min-height: 92px;
+  padding: 8px 11px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.sv-number {
+  max-width: 200px;
+}
+.sv-date {
+  max-width: 220px;
+}
+.sv-count {
+  font-variant-numeric: tabular-nums;
+}
+.sv-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-weight: 520;
+  cursor: pointer;
+}
+.sv-check-row input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.sv-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.sv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-person {
+  padding-left: 3px;
+}
+.sv-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sv-folder-chosen {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  font-weight: 520;
+}
+.sv-folder-chosen span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-confirm-text {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--warn-wash);
+}
+
+/* The address field. */
+.sv-address-find {
+  min-width: 0;
+}
+.sv-address-find .input {
+  min-width: 0;
+}
+.sv-address .location-results {
+  margin: 0;
+  background: var(--sheet);
+}
+.sv-address-map {
+  height: 260px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+}
+.sv-pin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.sv-pin svg {
+  flex: none;
+  color: var(--accent);
+}
+.sv-address-parts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.sv-part {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.sv-part.is-wide {
+  grid-column: 1 / -1;
+}
+.sv-part-label {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 520;
+}
+/* An address error marks only the parts it is about (and the map, for a
+   missing pin), never the search box or the optional parts. */
+.field.sv-address.has-error .input {
+  border-color: var(--rule-strong);
+}
+.field.sv-address.has-error .input:focus {
+  border-color: var(--accent);
+}
+.field.sv-address .sv-part.is-missing .input,
+.field.sv-address .sv-part.is-missing select {
+  border-color: var(--danger);
+}
+.sv-address.is-pin-missing .sv-address-map {
+  border-color: var(--danger);
+}
+.sv-part .select,
+.sv-part .select select {
+  width: 100%;
+}
+.sv-map-off,
+.sv-address-note {
+  margin: 0;
+}
+
+/* Working, preview and result screens. */
+.sv-working {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 8px;
+  text-align: center;
+}
+.sv-working p {
+  margin: 0;
+}
+.sv-working p:first-of-type {
+  font-weight: 560;
+}
+.sv-preview {
+  display: grid;
+  gap: 14px;
+}
+.sv-preview-sentence {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 560;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.sv-plan-group {
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+}
+.sv-plan-group.is-warn {
+  border-color: color-mix(in oklab, var(--warn) 45%, var(--rule));
+  background: var(--warn-wash);
+}
+.sv-plan-group h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 620;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.sv-plan-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sheet);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+}
+.sv-plan-group ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-plan-group li {
+  overflow-wrap: anywhere;
+}
+.sv-via {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.sv-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.sv-result > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.sv-result > div {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  justify-items: start;
+}
+.sv-result p {
+  margin: 0;
+}
+.sv-result.is-done > svg {
+  color: var(--st-good, var(--accent));
+}
+.sv-result.is-failed > svg {
+  color: var(--danger);
+}
+.sv-result.is-refused > svg {
+  color: var(--warn);
+}
+.sv-result-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 620;
+}
+.sv-run-id {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.sv-run-id code,
+.sv-url {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.sv-revealed {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-revealed li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+}
+.sv-revealed li > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.sv-revealed-name {
+  font-weight: 560;
+}
+.sv-closing {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--warn-wash);
+}
+.sv-closing p {
+  margin: 0;
+}
+.sv-closing-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Phones: the dialog is the screen's width; parts stack. */
+@media (max-width: 560px) {
+  .sv-address-parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sv-address-map {
+    height: 200px;
+  }
+  .sv-steps .sv-step-name {
+    display: none;
+  }
+  .sv-steps li.is-on .sv-step-name {
+    display: inline;
+  }
+  .sv-run .dialog-foot {
+    flex-wrap: wrap;
+  }
+}
+
+/* --- Admin › Scripts additions ---------------------------------------------- */
+
+.sv-tabs {
+  margin: 0 0 16px;
+  padding: 0;
+}
+.sv-admin-section {
+  display: grid;
+  gap: 14px;
+}
+.sv-admin-section h4 {
+  margin: 8px 0 0;
+}
+.sv-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sv-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-list li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sv-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+.sv-right .badge {
+  margin-left: 0;
+}
+.sv-only {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.sv-problems {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--danger-wash);
+  list-style: none;
+}
+.sv-problems li strong {
+  font-weight: 600;
+}
+.sv-meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.sv-meter {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+}
+.sv-meter-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--sheet-3);
+}
+.sv-meter-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.sv-meter.is-full .sv-meter-bar span {
+  background: var(--danger);
+}
+.sv-chain-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sv-graph {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+}
+.sv-graph text {
+  fill: var(--ink);
+  font-size: 12px;
+}
+.sv-graph .sv-g-binding rect {
+  fill: var(--sheet);
+  stroke: var(--rule-strong);
+}
+.sv-graph .sv-g-event rect {
+  fill: var(--accent-wash);
+  stroke: var(--accent);
+}
+.sv-graph .sv-g-focus rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.sv-graph path {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.2;
+}
+.sv-graph path.is-calls {
+  stroke-dasharray: 4 3;
+}
+.sv-graph path.is-writes {
+  stroke: var(--rule-strong);
+}
+.sv-table-wrap {
+  overflow-x: auto;
+}
+
+/* --- Admin › Scripts: the catalogue and a version's review ---------------- */
+
+/* The tab strip and its panel sit in the admin column like any other panel. */
+.sv-admin {
+  display: grid;
+  gap: 18px;
+}
+.sv-admin .sv-tabs {
+  margin: 0;
+}
+.sv-tabpanel {
+  min-width: 0;
+}
+.sv-admin-section h4 {
+  font-size: 14px;
+  font-weight: 620;
+}
+.sv-cat-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.sv-cat-head .section-lede {
+  margin: 0;
+}
+.sv-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sv-upload-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  height: 36px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  font-size: 13px;
+  font-weight: 520;
+}
+.sv-upload-file > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-upload-clear {
+  flex: none;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.sv-upload-clear:hover {
+  background: var(--accent-wash);
+}
+.sv-upload-repo {
+  width: 260px;
+}
+.sv-stopped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--danger-wash);
+}
+.sv-stopped > svg {
+  flex: none;
+  color: var(--danger);
+}
+.sv-stopped > span {
+  flex: 1;
+  min-width: 220px;
+}
+.sv-stop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-l);
+}
+.sv-stop h4 {
+  margin: 0 0 2px;
+}
+.sv-stop p {
+  max-width: 62ch;
+  margin: 0;
+  font-size: 13px;
+}
+
+/* Master and detail: the scripts on the left, the chosen one on the right. */
+.sv-cat {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.sv-cat-list {
+  position: sticky;
+  top: 8px;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-cat-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.sv-cat-item:hover {
+  background: var(--sheet-2);
+}
+.sv-cat-item.is-on {
+  border-color: color-mix(in oklab, var(--accent) 30%, var(--rule));
+  background: var(--accent-wash);
+}
+.sv-cat-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-cat-path {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-cat-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.sv-cat-state .badge {
+  margin-left: 0;
+}
+.sv-cat-count {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.sv-cat-detail {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  padding: 20px 22px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-l);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+.sv-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.sv-detail-title {
+  min-width: 0;
+}
+.sv-detail-title h3 {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+.sv-detail-title p {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sv-detail-title code {
+  font-size: 12px;
+}
+.sv-detail-section {
+  display: grid;
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+}
+.sv-detail-section h4 {
+  margin: 0;
+}
+.sv-detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sv-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sv-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.sv-version.is-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.sv-version .badge {
+  margin-left: 0;
+}
+
+/* The review: meta, risk, what changed, the rights, the actions, the trust. */
+.sv-review {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.sv-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.sv-review-meta .badge {
+  margin-left: 0;
+}
+.sv-review-meta code {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.sv-review-desc {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.sv-review-block {
+  display: grid;
+  gap: 8px;
+}
+.sv-review-block h5,
+.sv-change h5 {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.sv-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  line-height: 1.45;
+}
+.sv-risk > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.sv-risk.is-high {
+  background: var(--danger-wash);
+}
+.sv-risk.is-high > svg {
+  color: var(--danger);
+}
+.sv-risk.is-medium {
+  background: var(--warn-wash);
+}
+.sv-risk.is-medium > svg {
+  color: var(--warn);
+}
+.sv-change {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-m);
+}
+.sv-change.is-grows {
+  border-left-color: var(--warn);
+}
+.sv-change p,
+.sv-change ul {
+  margin: 0;
+}
+.sv-change ul {
+  display: grid;
+  gap: 3px;
+  padding-left: 18px;
+}
+.sv-change-note {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.sv-rights {
+  gap: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  overflow: hidden;
+}
+.sv-rights .sv-right {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  line-height: 1.45;
+}
+.sv-rights .sv-right + .sv-right {
+  border-top: 1px solid var(--rule);
+}
+.sv-rights .sv-right.is-high {
+  background: color-mix(in oklab, var(--danger-wash) 60%, transparent);
+}
+.sv-rights .sv-right.is-new {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.sv-right-text {
+  min-width: 0;
+}
+.sv-right-tags {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  max-width: 40%;
+}
+.sv-right-tags .badge {
+  margin-left: 0;
+}
+.sv-actions-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-actions-list li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+}
+.sv-action-name code {
+  margin-left: 4px;
+  font-size: 12px;
+}
+.sv-who {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sv-who-groups {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-weight: 560;
+}
+.sv-warn-text {
+  color: var(--warn);
+}
+.sv-trusts {
+  gap: 6px;
+  padding-left: 18px;
+  list-style: disc;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.sv-trusts li::marker {
+  color: var(--ink-3);
+}
+.sv-source summary {
+  width: fit-content;
+  color: var(--ink-2);
+  font-weight: 560;
+  cursor: pointer;
+}
+.sv-source pre {
+  max-height: 420px;
+  margin-top: 8px;
+  overflow: auto;
+  font-size: 12px;
+}
+.sv-decide {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -22px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  background: color-mix(in oklab, var(--sheet-2) 88%, transparent);
+  backdrop-filter: blur(6px);
+}
+.sv-decide .input {
+  flex: 1;
+  min-width: 200px;
+}
+.sv-bound {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-bound li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+}
+.sv-bound li > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.sv-bound li .badge {
+  margin-left: 0;
+}
+.sv-bound-name {
+  display: inline-flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.sv-bound-name .muted {
+  font-size: 12.5px;
+}
+.sv-bound-run {
+  flex-basis: 100%;
+}
+.sv-bound-form {
+  display: grid;
+  gap: 10px;
+  flex-basis: 100%;
+}
+
+/* A run, opened from Latest runs. */
+.sv-runs td {
+  vertical-align: middle;
+}
+.sv-runs tr.is-open td {
+  background: var(--sheet-2);
+}
+.sv-run-detail-row > td {
+  padding: 0 !important;
+  background: var(--sheet-2);
+}
+.sv-run-detail {
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px 16px;
+}
+.sv-run-detail h6 {
+  margin: 0 0 6px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.sv-run-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+.sv-run-facts dt {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.sv-run-facts dd {
+  margin: 0;
+  font-size: 13px;
+}
+.sv-run-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-m);
+  background: var(--danger-wash);
+}
+.sv-run-plan {
+  margin: 0;
+  font-weight: 560;
+}
+.sv-run-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.sv-run-cols pre {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  font-size: 12px;
+}
+.sv-run-calls,
+.sv-run-log {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 22px;
+  font-size: 12.5px;
+}
+.sv-log-level {
+  display: inline-block;
+  min-width: 40px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  text-transform: uppercase;
+}
+.sv-run-log .is-warn .sv-log-level,
+.sv-run-log .is-error .sv-log-level {
+  color: var(--warn);
+}
+
+@media (max-width: 1100px) {
+  .sv-cat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sv-cat-list {
+    position: static;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(200px, 1fr);
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+}
+@media (max-width: 720px) {
+  .sv-cat-detail {
+    padding: 16px;
+  }
+  .sv-decide {
+    margin: 0 -16px;
+    padding: 12px 16px;
+  }
+  .sv-rights .sv-right {
+    flex-wrap: wrap;
+  }
+  .sv-right-tags {
+    max-width: none;
+    justify-content: flex-start;
+  }
+  .sv-upload-repo {
+    width: 100%;
+  }
+}
+
+/* Automation: one column grid shared by every binding's table. */
+.sv-auto-name {
+  margin: 10px 0 4px;
+  font-size: 13.5px;
+  font-weight: 620;
+}
+.table.sv-auto {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 720px;
+}
+.sv-auto col.sv-auto-on {
+  width: 30%;
+}
+.sv-auto col.sv-auto-last {
+  width: 20%;
+}
+.sv-auto col.sv-auto-next {
+  width: 24%;
+}
+.sv-auto col.sv-auto-n {
+  width: 8%;
+}
+.sv-auto td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sv-auto-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sv-auto-kind .badge {
+  margin-left: 0;
+}
+
+/* Chains: the meters fit the detail card. */
+.sv-cat-detail .sv-meters {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.sv-chain-run {
+  flex-wrap: wrap;
+}
+.sv-chain-run .badge {
+  margin-left: 0;
+}
+
+/* Graph: a key under the drawing. */
+.sv-graph text {
+  font-size: 12.5px;
+  font-weight: 520;
+}
+.sv-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.sv-graph-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sv-key {
+  display: inline-block;
+  width: 22px;
+  height: 12px;
+}
+.sv-key.is-binding {
+  border: 1px solid var(--rule-strong);
+  border-radius: 3px;
+  background: var(--sheet);
+}
+.sv-key.is-event {
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-wash);
+}
+.sv-key.is-line {
+  height: 0;
+  border-top: 1.5px solid var(--ink-3);
+}
+.sv-key.is-calls {
+  height: 0;
+  border-top: 1.5px dashed var(--ink-3);
+}
+.sv-admin-section > .field:has(#sv-graph-script) {
+  max-width: 340px;
+}
+
+/* The run dialog keeps its top edge still between steps: it grows downwards
+   instead of re-centring (and jumping) when a step is taller or shorter. */
+.dialog.sv-run {
+  margin-top: max(24px, 7vh);
+}
+
+.sv-result-lines {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.sv-result-link code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone the toolbar shows icons only (app.css hides button labels), so a
+   script's action would look exactly like the drive's own (Request files and
+   Upload are both an upload arrow). Its mark stays, as a badge on the corner. */
+@media (max-width: 720px) {
+  .toolbar .btn.sv-action .sv-mark {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    display: inline-grid;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    box-shadow: 0 0 0 2px var(--sheet);
+  }
+}
+
+.sv-graph .sv-g-ns {
+  font-size: 9.5px;
+  font-weight: 450;
+  fill: var(--ink-3, var(--muted));
+}

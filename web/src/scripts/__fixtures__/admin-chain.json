@@ -1,0 +1,59 @@
+{
+  "chain": {
+    "created_at": "2026-01-01T00:00:00Z",
+    "id": "00000000-0000-4000-8000-000000000014",
+    "limited": null,
+    "max_depth": 0,
+    "root_kind": "event",
+    "root_run_id": "00000000-0000-4000-8000-000000000010",
+    "run_ms": 0,
+    "runs": 1,
+    "writes": 1
+  },
+  "deliveries": [
+    {
+      "binding_id": "00000000-0000-4000-8000-000000000006",
+      "depth": 0,
+      "hook": "folder.created",
+      "id": "00000000-0000-4000-8000-000000000015",
+      "lineage": null,
+      "reason": null,
+      "run_id": "00000000-0000-4000-8000-000000000010",
+      "script": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "path": "scripts/watcher.lua",
+        "source": "watcher",
+        "title": "Watcher"
+      },
+      "state": "succeeded"
+    }
+  ],
+  "runs": [
+    {
+      "depth": 0,
+      "duration_ms": 0,
+      "entry": "folder.created",
+      "id": "00000000-0000-4000-8000-000000000010",
+      "lineage": [
+        {
+          "binding_id": "00000000-0000-4000-8000-000000000006",
+          "entry": "folder.created",
+          "event_type": "folder.created",
+          "hop": 1,
+          "kind": "event",
+          "run_id": "00000000-0000-4000-8000-000000000010"
+        }
+      ],
+      "parent_run_id": null,
+      "script": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "path": "scripts/watcher.lua",
+        "source": "watcher",
+        "title": "Watcher"
+      },
+      "state": "succeeded",
+      "trigger": "event",
+      "writes": 1
+    }
+  ]
+}

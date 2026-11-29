@@ -1,0 +1,54 @@
+{
+  "name": "pock-drive-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/rosetta-host.mjs && vite",
+    "build": "node scripts/rosetta-host.mjs && tsc --noEmit -p tsconfig.json && vite build",
+    "rosetta-host": "node scripts/rosetta-host.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench:pointcloud": "node scripts/pointcloud-bench.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/hanken-grotesk": "5.3.0",
+    "@fontsource-variable/lora": "5.3.0",
+    "@mdl-web/core": "file:vendor/mdl-web/mdl-web-core-0.1.9.tgz",
+    "@mdl-web/three": "file:vendor/mdl-web/mdl-web-three-0.1.9.tgz",
+    "@mediabunny/prores": "1.61.6",
+    "@tanstack/react-query": "5.90.2",
+    "@tanstack/react-virtual": "3.13.12",
+    "@xyflow/react": "12.12.1",
+    "maplibre-gl": "6.15.0",
+    "mediabunny": "1.61.6",
+    "pointcloud-three": "file:vendor/pointcloud-web/pointcloud-three-0.1.0.tgz",
+    "pointcloud-web": "file:vendor/pointcloud-web/pointcloud-web-0.1.0.tgz",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "react-router": "7.9.4",
+    "sevenzip-wasm": "26.6.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@bytecodealliance/jco-transpile": "0.20.0",
+    "@bytecodealliance/preview2-shim": "0.30.0",
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/react": "16.3.0",
+    "@types/node": "22.18.8",
+    "@types/react": "19.1.17",
+    "@types/react-dom": "19.1.11",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "5.0.4",
+    "jsdom": "26.1.0",
+    "playwright": "1.64.1",
+    "typescript": "5.9.3",
+    "vite": "7.1.9",
+    "vitest": "3.2.4"
+  },
+  "overrides": {
+    "turbores": "1.2.2"
+  }
+}

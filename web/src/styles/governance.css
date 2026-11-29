@@ -1,0 +1,858 @@
+/* Governance (holds, policies, guard, access review, storage) and AEC previews.
+ * Built from the tokens and patterns in app.css; nothing here overrides them. */
+
+/* ---------- Paused writes banner + admin alert ---------- */
+
+.paused-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 28px;
+  background: var(--warn-wash);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  border-bottom: 1px solid color-mix(in oklab, var(--warn) 22%, transparent);
+}
+/* The banner sits between the top bar and the content in .main's grid. */
+.main:has(> .paused-banner) {
+  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr);
+}
+.paused-banner svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--warn);
+}
+.admin-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 28px 16px;
+  padding: 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--danger-wash);
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.admin-alert svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--danger);
+}
+.admin-alert a {
+  color: var(--danger);
+  font-weight: 560;
+}
+@media (max-width: 720px) {
+  .paused-banner {
+    padding: 8px 16px;
+  }
+  .admin-alert {
+    margin: 0 16px 14px;
+  }
+}
+
+/* Admin: a side menu that stays put, the section beside it. */
+.admin-layout {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+  padding: 0 0 0 20px;
+}
+.admin .admin-main > * {
+  margin-left: 0;
+}
+.admin-nav {
+  position: sticky;
+  top: 8px;
+  display: grid;
+  gap: 14px;
+  padding-top: 2px;
+}
+.admin-nav-group {
+  display: grid;
+  gap: 1px;
+}
+.admin-nav-label {
+  padding: 0 10px 4px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.admin-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-m);
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.admin-nav-item > span:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.admin-nav-item:hover {
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+.admin-nav-item.is-on {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.admin-nav-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* Narrow screens: the same menu as one row that scrolls sideways. */
+@media (max-width: 900px) {
+  .admin-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 0;
+  }
+  .admin .admin-main > * {
+    margin-left: 28px;
+  }
+  .admin-nav {
+    position: static;
+    display: flex;
+    gap: 2px;
+    margin: 0 28px;
+    padding: 0;
+    border-bottom: 1px solid var(--rule);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .admin-nav-group {
+    display: contents;
+  }
+  .admin-nav-label {
+    display: none;
+  }
+  .admin-nav-item {
+    flex: none;
+    position: relative;
+    height: 36px;
+    padding: 0 8px;
+    border-radius: 0;
+    background: none !important;
+    color: var(--ink-3);
+    font-weight: 520;
+  }
+  .admin-nav-item.is-on {
+    color: var(--ink);
+  }
+  .admin-nav-item.is-on::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+}
+@media (max-width: 720px) {
+  .admin-nav {
+    margin: 0 16px;
+  }
+  .admin .admin-main > * {
+    margin-left: 16px;
+  }
+}
+
+/* ---------- Shared bits ---------- */
+
+.panel-bar-gap {
+  flex: 1;
+}
+.panel-bar .section-h + .section-lede {
+  margin-bottom: 0;
+}
+.gov-folder {
+  display: grid;
+  min-width: 0;
+}
+.gov-folder-name {
+  color: var(--ink);
+  font-weight: 540;
+  text-decoration: none;
+}
+.gov-folder-name:hover {
+  text-decoration: underline;
+}
+.gov-folder .info-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+.gov-reason {
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+td.gov-reason {
+  white-space: normal;
+}
+.gov-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gov-badges .badge {
+  margin-left: 0;
+}
+.gov-name {
+  font-weight: 520;
+  overflow-wrap: anywhere;
+}
+.gov-checks {
+  display: grid;
+  gap: 8px;
+}
+.gov-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.gov-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.gov-check-th,
+.gov-check-td {
+  width: 28px;
+  padding-right: 0 !important;
+}
+.table tr.is-clickable {
+  cursor: pointer;
+}
+.table tr.is-clickable:hover td,
+.table tr.is-clickable:hover th {
+  background: var(--sheet-2);
+}
+.table tr.is-selected td {
+  background: var(--accent-wash);
+}
+.input-area {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 11px;
+  line-height: 1.45;
+  resize: vertical;
+  font: inherit;
+}
+
+/* Quota usage: a thin bar with the numbers beside it. */
+.usage {
+  display: grid;
+  gap: 6px;
+}
+.usage.is-compact {
+  grid-template-columns: 72px auto;
+  align-items: center;
+  gap: 8px;
+}
+.usage-track {
+  position: relative;
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sheet-3);
+  overflow: hidden;
+}
+.usage-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--series-1);
+}
+.usage.is-warn .usage-fill {
+  background: var(--warn);
+}
+.usage.is-full .usage-fill {
+  background: var(--danger);
+}
+.usage-label {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.usage.is-full .usage-label {
+  color: var(--danger);
+}
+.gov-usage-td {
+  min-width: 200px;
+}
+
+/* ---------- Folder policy dialog ---------- */
+
+.policy {
+  display: grid;
+  gap: 22px;
+}
+.policy-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.policy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.policy-row .field {
+  flex: 0 1 240px;
+}
+.policy-row > .btn {
+  margin-top: 22px;
+}
+.policy-quota {
+  display: flex;
+  gap: 6px;
+}
+.policy-quota .select select {
+  width: 72px;
+}
+.hold-item .principal-sub {
+  white-space: normal;
+}
+
+/* ---------- Settings ---------- */
+
+.settings {
+  display: grid;
+  gap: 18px;
+  max-width: 880px;
+}
+.settings-card {
+  display: grid;
+  gap: 14px;
+}
+.settings-card .overview-h {
+  margin: 0;
+}
+.settings-card .section-lede {
+  margin: 0;
+}
+.settings-grid {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+.settings-card > .field {
+  max-width: 420px;
+}
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- Incidents ---------- */
+
+.incident {
+  display: grid;
+  gap: 20px;
+}
+.incident-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.incident .access-note {
+  margin: 0;
+}
+.incident-stats {
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+.incident-stats .stat-value {
+  font-size: 20px;
+}
+.restore-report {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+}
+.restore-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.restore-summary svg {
+  color: var(--st-good);
+}
+.restore-list summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 560;
+}
+.restore-list ul {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0 0 0 18px;
+  font-size: 13px;
+  max-height: 220px;
+  overflow: auto;
+}
+.restore-list.is-danger summary,
+.restore-err {
+  color: var(--danger);
+}
+.restore-path {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Access review ---------- */
+
+.review-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-m);
+  background: color-mix(in oklab, var(--accent-wash) 70%, var(--sheet));
+  box-shadow: var(--shadow-pop);
+}
+.review-count {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.review-note {
+  flex: 1 1 240px;
+  width: auto;
+}
+.review-until {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.review-until .input {
+  width: 150px;
+}
+.review-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.review-person {
+  display: grid;
+  gap: 20px;
+}
+.review-things {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.review-things li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.review-dialog.dialog-l {
+  width: min(960px, calc(100vw - 32px));
+}
+
+/* ---------- Storage ---------- */
+
+.storage-split .cost {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.cost-total {
+  margin: 0;
+  font-size: 30px;
+  font-family: var(--font-display);
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.cost-total .muted {
+  font-size: 14px;
+  font-weight: 450;
+  letter-spacing: 0;
+}
+.cost-lines {
+  display: grid;
+  margin: 0;
+}
+.cost-lines > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+.cost-lines dt {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.cost-lines dd {
+  display: grid;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.stack {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--sheet-3);
+  overflow: hidden;
+}
+.stack.is-big {
+  height: 18px;
+  border-radius: 5px;
+  margin: 6px 0 10px;
+}
+.stack-seg {
+  display: block;
+  height: 100%;
+  min-width: 0;
+}
+.stack-seg.is-current,
+.stack-legend i.is-current {
+  background: var(--series-1);
+}
+.stack-seg.is-older,
+.stack-legend i.is-older {
+  background: color-mix(in oklab, var(--series-1) 42%, var(--sheet));
+}
+.stack-seg.is-trash,
+.stack-legend i.is-trash {
+  background: repeating-linear-gradient(135deg, var(--warn) 0 3px, color-mix(in oklab, var(--warn) 45%, var(--sheet)) 3px 6px);
+}
+.stack-seg.is-tier-standard,
+.stack-legend i.is-tier-standard {
+  background: var(--series-1);
+}
+.stack-seg.is-tier-archive,
+.stack-legend i.is-tier-archive {
+  background: color-mix(in oklab, var(--series-1) 42%, var(--sheet));
+}
+.stack-seg.is-tier-deep,
+.stack-legend i.is-tier-deep {
+  background: var(--warn);
+}
+.tier-split {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+.tier-bytes {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.stack-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.stack-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.stack-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.stack-legend.is-inline {
+  display: inline-flex;
+  margin-left: 8px;
+  font-weight: 450;
+  font-size: 11.5px;
+}
+.storage-filters {
+  margin: 6px 0 -4px;
+}
+.storage-h {
+  margin: 0;
+}
+.storage-bar-td {
+  min-width: 160px;
+  width: 24%;
+}
+.storage-table td .info-sub {
+  display: block;
+}
+.storage-quota {
+  width: 100%;
+  text-align: left;
+}
+
+/* ---------- Share dialog: grant end date ---------- */
+
+.share-until .input {
+  width: 150px;
+  height: 32px;
+}
+
+/* ---------- AEC previews: PDF pages ---------- */
+
+.preview-pdf.has-pages {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  place-items: stretch;
+}
+/* One row under the document: Page n of N, then the thumbnails beside it
+   (they wrap under it on narrow screens). Hidden, it's just the bar. */
+.pdf-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.pdf-pages-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.pdf-pages.is-collapsed .pdf-pages-bar {
+  flex: 1;
+}
+.pdf-pages.is-collapsed .pdf-pages-toggle {
+  margin-left: auto;
+}
+.pdf-pages-at {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-pages-input {
+  width: 64px;
+  height: 28px;
+  padding: 0 6px;
+  text-align: center;
+}
+.pdf-pages-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.pdf-strip {
+  display: flex;
+  flex: 1 1 260px;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 3px 3px 5px;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+.pdf-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 68px;
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-s);
+  background: #fff;
+  cursor: pointer;
+  scroll-snap-align: center;
+  overflow: hidden;
+}
+.pdf-thumb img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.pdf-thumb:hover {
+  border-color: var(--ink-3);
+}
+.pdf-thumb.is-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.pdf-thumb-wait {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--sheet-2);
+  color: var(--ink-3);
+}
+.pdf-thumb-n {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink) 72%, transparent);
+  color: #fff;
+  font-size: 10.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- AEC previews: metadata panel ---------- */
+
+.aec-meta {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.aec-meta-h {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.aec-meta-list {
+  display: grid;
+  margin: 0;
+}
+.aec-meta-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+}
+.aec-meta-row:first-child {
+  border-top: 0;
+}
+.aec-meta-row dt {
+  min-width: 0;
+  overflow-wrap: anywhere; /* Revit parameter names: BENCHTOP_THICKNESS */
+  color: var(--ink-3);
+}
+.aec-meta-row dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.aec-meta-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-m);
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.aec-meta-note svg {
+  flex: none;
+  margin-top: 1px;
+}
+/* In the big preview: a small toggle in the stage's corner, opening a card. */
+.aec-meta.is-floating {
+  position: absolute;
+  top: 16px;
+  left: 14px;
+  z-index: 3;
+  margin: 0;
+  max-width: min(360px, calc(100% - 28px));
+}
+.aec-meta.is-floating > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--sheet);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  list-style: none;
+}
+.aec-meta.is-floating > summary::-webkit-details-marker {
+  display: none;
+}
+.aec-meta.is-floating:not([open]) .aec-meta-summary {
+  display: none;
+}
+.aec-meta.is-floating[open] > summary {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.aec-meta-card {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  background: var(--sheet);
+  box-shadow: var(--shadow-pop);
+  max-height: 60vh;
+  overflow: auto;
+}

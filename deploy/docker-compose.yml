@@ -1,0 +1,49 @@
+services:
+  pock-drive:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        EMBED_WEB: ${EMBED_WEB:-1}
+    container_name: pock-drive
+    restart: unless-stopped
+    ports:
+      - "11446:8080"
+    environment:
+      DRIVE_ENV: local
+      DRIVE_LISTEN: 0.0.0.0:8080
+      DRIVE_PUBLIC_URL: ${DRIVE_PUBLIC_URL:-http://localhost:11446}
+      DRIVE_SERVE_WEB: ${DRIVE_SERVE_WEB:-true}
+      DRIVE_WEB_URL: ${DRIVE_WEB_URL:-}
+      DRIVE_DB: sqlite
+      DRIVE_STORAGE: disk
+      DRIVE_DATA_DIR: /data
+      DRIVE_AUTH_MODE: local
+      DRIVE_SECRET: ${DRIVE_SECRET:-change-me-to-a-32-character-random-secret}
+      DRIVE_ADMIN_USERNAME: ${DRIVE_ADMIN_USERNAME:-admin}
+      DRIVE_ADMIN_PASSWORD: ${DRIVE_ADMIN_PASSWORD:-pockdrive}
+      DRIVE_HOST_MOUNTS: "public=/mounts/public:public,private=/mounts/private:admin"
+      # Optional local AI sidecars:
+      # DRIVE_EMBED_URL: http://host.docker.internal:6769/embed/gemma
+      # DRIVE_ML_URL: http://host.docker.internal:6768
+      # DRIVE_OLLAMA_URL: http://host.docker.internal:11434
+    volumes:
+      - pock_data:/data
+      - ./mounts/public:/mounts/public
+      - ./mounts/private:/mounts/private
+
+  # Optional standalone worker node: docker compose --profile worker up -d
+  pock-worker:
+    profiles: ["worker"]
+    image: node:22-alpine
+    working_dir: /worker
+    restart: unless-stopped
+    volumes:
+      - ../pock-worker:/worker
+    environment:
+      POCK_API_URL: ${POCK_API_URL:-http://pock-drive:8080}
+      DRIVE_WORKER_TOKEN: ${DRIVE_WORKER_TOKEN:-}
+    command: ["sh", "-lc", "apk add --no-cache ffmpeg python3 py3-pip >/dev/null && pip3 install --break-system-packages -q yt-dlp && node --experimental-strip-types src/cli.ts daemon --api-url $POCK_API_URL --token $DRIVE_WORKER_TOKEN"]
+
+volumes:
+  pock_data:
