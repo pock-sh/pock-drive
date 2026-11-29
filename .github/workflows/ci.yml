@@ -44,7 +44,8 @@ jobs:
           DRIVE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
         run: |
           go vet ./...
-          go test -count=1 -timeout 30m ./...
+          # The end-to-end package runs in the e2e job below, in shards.
+          go test -count=1 -timeout 30m $(go list ./... | grep -v '/internal/e2e$')
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -57,6 +58,53 @@ jobs:
           npm run -s typecheck
           npm test -- --run
           npm run build
+
+  # The end-to-end suite takes about half an hour in one process, so it runs
+  # as four shards: each takes every fourth test, by position in the sorted
+  # list of test names.
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: drive
+          POSTGRES_PASSWORD: drive-local
+          POSTGRES_DB: drive
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U drive -d drive"
+          --health-interval 3s --health-timeout 3s --health-retries 30
+      rustfs:
+        image: rustfs/rustfs:1.0.0-rc.4
+        env:
+          RUSTFS_VOLUMES: /data
+          RUSTFS_ADDRESS: 0.0.0.0:9000
+          RUSTFS_CONSOLE_ENABLE: "false"
+          RUSTFS_ACCESS_KEY: drive-local
+          RUSTFS_SECRET_KEY: drive-local-secret-change-me
+        ports: ["9000:9000"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+      - name: End-to-end tests (shard ${{ matrix.shard }} of 4)
+        working-directory: api
+        env:
+          CGO_ENABLED: "0"
+          DRIVE_TEST_DATABASE_URL: postgres://drive:drive-local@127.0.0.1:5432/drive?sslmode=disable
+          DRIVE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+          SHARD: ${{ matrix.shard }}
+        run: |
+          tests=$(go test -list '^Test' ./internal/e2e/ | grep '^Test' | sort | awk -v s="$SHARD" 'NR % 4 == s' | paste -sd '|' -)
+          test -n "$tests"
+          go test -count=1 -timeout 30m ./internal/e2e/ -run "^($tests)$"
 
   worker:
     runs-on: ubuntu-latest
