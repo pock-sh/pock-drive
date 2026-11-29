@@ -21,9 +21,28 @@ permissions:
   contents: write
 
 jobs:
-  # Nothing is published unless the test suite passes on this exact commit.
+  # Nothing is published unless the ci workflow passed on this exact commit.
+  # ci runs on every push to main, so a tag cut from main has a run too.
   tests:
-    uses: ./.github/workflows/ci.yml
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for ci on this commit and require it to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 120); do
+            row=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=1" \
+              --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"' || true)
+            case "$row" in
+              "completed success") echo "ci passed on ${GITHUB_SHA}"; exit 0 ;;
+              completed*) echo "ci finished as: $row"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "ci did not finish within an hour, or never ran for this commit"
+          exit 1
 
   build-web-bundles:
     runs-on: macos-15
