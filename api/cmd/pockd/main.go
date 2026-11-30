@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -201,6 +202,12 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Restore default OS signal handling after the first Ctrl+C so a second Ctrl+C
+	// always force-exits immediately even if an external call is blocked.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 
 	var err error
 	switch cmd {
@@ -353,6 +360,9 @@ func main() {
 
 done:
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			os.Exit(130)
+		}
 		if globalJSON {
 			_ = printJSON(map[string]any{"ok": false, "error": err.Error()})
 		} else {

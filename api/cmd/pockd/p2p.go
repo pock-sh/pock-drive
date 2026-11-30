@@ -801,8 +801,13 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 			return ws.WriteMessage(msgType, data)
 		}
 
+		var stopWSWatcher func()
 		cleanupAttempt := func() {
 			stopBeacon()
+			if stopWSWatcher != nil {
+				stopWSWatcher()
+				stopWSWatcher = nil
+			}
 			if ln != nil {
 				_ = ln.Close()
 			}
@@ -811,13 +816,14 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 			}
 		}
 
+		attemptStart := time.Now()
 		if !opts.LANOnly {
 			wsURL := relayWSURLWithOpts(opts.Relay, roomID, "sender", opts.KeepOpen)
 			cws, _, err := dialer.DialContext(ctx, wsURL, http.Header{"User-Agent": []string{"pockd/" + Version}})
 			if err != nil {
 				cleanupAttempt()
-				if attempts == 0 && ctx.Err() != nil {
-					return err
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
 				if board != nil {
 					board.SetBadge("↻ Reconnecting to relay...")
@@ -829,6 +835,7 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 				continue
 			}
 			ws = cws
+			stopWSWatcher = closeOnCancel(ctx, ws)
 			_ = sendWS(websocket.TextMessage, helloBytes)
 		}
 
@@ -946,7 +953,11 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 			if board != nil {
 				board.SetBadge("↻ Relay interrupted — reconnecting...")
 			}
-			attempts++
+			if opts.KeepOpen && time.Since(attemptStart) > 10*time.Second {
+				attempts = 0
+			} else {
+				attempts++
+			}
 			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
 				return berr
 			}
@@ -1270,7 +1281,11 @@ func runSend(ctx context.Context, opts p2pSendOpts) error {
 				return fmt.Errorf("stdin stream interrupted before receiver ACK")
 			}
 			board.SetBadge(fmt.Sprintf("↻ Connection dropped at %s — waiting for peer to resume...", humanSize(sentBytes)))
-			attempts++
+			if opts.KeepOpen && time.Since(attemptStart) > 10*time.Second {
+				attempts = 0
+			} else {
+				attempts++
+			}
 			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
 				return berr
 			}
@@ -1438,7 +1453,12 @@ func runReceive(ctx context.Context, opts p2pReceiveOpts) error {
 		var hello p2pHelloMsg
 		var waitErr error
 
+		var stopWSWatcher func()
 		cleanupAttempt := func() {
+			if stopWSWatcher != nil {
+				stopWSWatcher()
+				stopWSWatcher = nil
+			}
 			if directConn != nil {
 				_ = directConn.Close()
 			}
@@ -1486,6 +1506,7 @@ func runReceive(ctx context.Context, opts p2pReceiveOpts) error {
 				continue
 			}
 			ws = cws
+			stopWSWatcher = closeOnCancel(ctx, ws)
 			if attempts == 0 && !globalQuiet && !globalJSON {
 				fmt.Printf("  %s Looking for sender with code %s...\n", cCyan("◌"), cBold(opts.Code))
 			}
@@ -1711,6 +1732,9 @@ func runReceive(ctx context.Context, opts p2pReceiveOpts) error {
 		}
 		if accErr != nil {
 			cleanupAttempt()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			attempts++
 			if berr := backoffSleep(ctx, attempts, opts.RetryBase); berr != nil {
 				return berr
@@ -1948,6 +1972,23 @@ func detectDropMime(name string) string {
 	return "application/octet-stream"
 }
 
+// closeOnCancel closes c immediately when ctx is canceled so blocking reads/accepts
+// unblock on Ctrl+C in <1ms instead of waiting for network read deadlines.
+func closeOnCancel(ctx context.Context, c io.Closer) func() {
+	if c == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = c.Close()
+		case <-done:
+		}
+	}()
+	return func() { close(done) }
+}
+
 // serveEncryptedRangeStream answers on-demand encrypted byte-range requests over an
 // established E2EE WebSocket so browsers can seek and stream large videos/audio/PDFs
 // without downloading the entire file first.
@@ -1966,6 +2007,24 @@ func serveEncryptedRangeStream(
 		return false, err
 	}
 	defer f.Close()
+
+	// Keep the WebSocket alive across paused video playback (Cloudflare idle timeout)
+	pingDone := make(chan struct{})
+	defer close(pingDone)
+	go func() {
+		tk := time.NewTicker(25 * time.Second)
+		defer tk.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-pingDone:
+				return
+			case <-tk.C:
+				_ = sendWS(websocket.PingMessage, nil)
+			}
+		}
+	}()
 
 	readyMsg, _ := json.Marshal(map[string]any{
 		"type":      "stream_ready",
