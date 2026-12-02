@@ -435,6 +435,249 @@
       overflow-x: auto;
       white-space: pre;
     }
+
+    /* Full-width Interactive pockd TUI & Terminal Showcase */
+    .cli-header-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+      gap: 40px;
+      align-items: start;
+      margin-bottom: 32px;
+    }
+    .tui-window {
+      width: 100%;
+      border-radius: 16px;
+      border: 1px solid var(--border-strong);
+      background: #0A0C10;
+      box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+      font-family: var(--font-mono);
+    }
+    .tui-chrome {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 16px;
+      background: rgba(20, 23, 30, 0.96);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .tui-chrome-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .tui-tabs {
+      display: inline-flex;
+      gap: 4px;
+      background: rgba(7, 9, 12, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 3px;
+      border-radius: 9px;
+    }
+    .tui-tabs button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .tui-tabs button.active {
+      background: rgba(52, 211, 153, 0.16);
+      color: #6ee7b7;
+    }
+    .tui-tabs button:hover:not(.active) {
+      color: var(--text);
+    }
+    .tui-arch {
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .tui-view { display: none; }
+    .tui-view.active { display: block; }
+
+    /* Real split-pane pockd ui layout */
+    .tui-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 16px;
+      background: rgba(52, 211, 153, 0.07);
+      border-bottom: 1px solid rgba(52, 211, 153, 0.22);
+      font-size: 0.78rem;
+      color: #d4d4d8;
+    }
+    .tui-topbar .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #6ee7b7;
+      font-weight: 700;
+    }
+    .tui-topbar .path { color: #67e8f9; }
+    .tui-topbar .proto {
+      font-size: 0.72rem;
+      color: #a1a7b5;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .tui-panes {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      min-height: 390px;
+    }
+    .tui-list {
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.8rem;
+    }
+    .tui-list-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 74px 72px;
+      gap: 10px;
+      padding: 4px 10px 8px;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #6c7280;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      margin-bottom: 4px;
+    }
+    .tui-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 74px 72px;
+      gap: 10px;
+      align-items: center;
+      padding: 7px 10px;
+      border-radius: 7px;
+      color: #d4d4d8;
+      cursor: pointer;
+      border: 1px solid transparent;
+      background: transparent;
+      text-align: left;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      width: 100%;
+    }
+    .tui-row:hover { background: rgba(255, 255, 255, 0.04); }
+    .tui-row.selected {
+      background: rgba(52, 211, 153, 0.13);
+      border-color: rgba(52, 211, 153, 0.34);
+      color: #ffffff;
+    }
+    .tui-row .name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tui-row .meta {
+      text-align: right;
+      color: #8b93a3;
+      font-size: 0.74rem;
+    }
+    .tui-row.selected .meta { color: #a7f3d0; }
+    .tui-row .mark { color: #34d399; margin-right: 4px; }
+    .tui-transfer-strip {
+      margin-top: auto;
+      padding: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 0.74rem;
+      color: #a1a7b5;
+      line-height: 1.6;
+    }
+    .tui-inspector {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: rgba(13, 16, 22, 0.65);
+    }
+    .tui-preview-frame {
+      position: relative;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid rgba(103, 232, 249, 0.25);
+      background: #06080b;
+      aspect-ratio: 16 / 10;
+    }
+    .tui-preview-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .tui-preview-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      font-size: 0.68rem;
+      color: #67e8f9;
+      background: rgba(7, 9, 13, 0.86);
+      border: 1px solid rgba(103, 232, 249, 0.32);
+      padding: 2px 7px;
+      border-radius: 5px;
+    }
+    .tui-meta-list {
+      display: grid;
+      grid-template-columns: 78px minmax(0, 1fr);
+      gap: 5px 10px;
+      font-size: 0.75rem;
+      line-height: 1.45;
+    }
+    .tui-meta-list dt { color: #6c7280; }
+    .tui-meta-list dd {
+      margin: 0;
+      color: #e4e4e7;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tui-footer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      padding: 9px 16px;
+      background: rgba(17, 20, 26, 0.96);
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.72rem;
+      color: #8b93a3;
+    }
+    .tui-footer kbd {
+      color: #6ee7b7;
+      background: rgba(52, 211, 153, 0.1);
+      border: 1px solid rgba(52, 211, 153, 0.24);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      margin-right: 3px;
+    }
+    .tui-raw-pre {
+      margin: 0;
+      padding: 20px 22px;
+      font-family: var(--font-mono);
+      font-size: 0.81rem;
+      line-height: 1.65;
+      color: #e4e4e7;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    @media (max-width: 900px) {
+      .cli-header-grid { grid-template-columns: 1fr; gap: 24px; }
+      .tui-panes { grid-template-columns: 1fr; }
+      .tui-list { border-right: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+    }
     .install-notes {
       margin-top: 16px;
       font-size: var(--text-sm);
@@ -756,58 +999,164 @@ pock-drive service status</pre>
 
     <section id="cli">
       <div class="wrap">
-        <div class="install-shell" style="align-items: start;">
+        <div class="cli-header-grid">
           <div>
             <h2>Power from the terminal with <code>pockd</code></h2>
-            <p class="section-desc">A single ~7.5 MB binary for macOS, Linux, and Windows. Manage multiple servers, run rsync-style folder syncs, launch an interactive split-pane TUI, or stream multi-gigabyte files peer-to-peer with zero login.</p>
-
-            <div class="install-tabs" style="margin-top: 24px;">
-              <div class="seg" role="tablist" aria-label="pockd workflow">
-                <button type="button" class="active" data-cli="p2p" role="tab" aria-selected="true">Zero-auth P2P</button>
-                <button type="button" data-cli="sync" role="tab" aria-selected="false">Rsync sync</button>
-                <button type="button" data-cli="transfers" role="tab" aria-selected="false">Public links</button>
-                <button type="button" data-cli="tui" role="tab" aria-selected="false">Servers &amp; TUI</button>
-              </div>
-            </div>
-
-            <div class="code-panel">
-              <div class="code-panel-head">
-                <span id="cli-label">Post-quantum X-Wing P2P (no account required)</span>
-                <button type="button" class="copy-btn" data-copy-target="cli-code">Copy</button>
-              </div>
-              <pre id="cli-code"># Machine A — prints a short code, zero login required
-pockd send ./4k-master.mov
-
-# Machine B — auto-picks direct LAN TCP or blind drive.pock.sh relay
-pockd receive 742-amber-fox</pre>
-            </div>
-            <p id="cli-note" class="install-notes">Encrypted end-to-end with <strong>X-Wing (ML-KEM-768 + X25519)</strong> + XChaCha20-Poly1305. Resumes from <code>.pockpart</code> on interrupt and verifies SHA-256 on completion.</p>
-
+            <p class="section-desc">A single standalone Go binary for macOS, Linux, and Windows. Launch the interactive split-pane Kitty Graphics TUI, run rsync-style folder syncs, preview remote images &amp; multi-client grids, or stream multi-gigabyte videos peer-to-peer with zero login.</p>
             <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
               <a class="btn-secondary" href="https://github.com/pock-sh/pock-drive/blob/main/docs/cli.md">Read full CLI guide →</a>
               <a class="btn-secondary" href="/drop">Open Browser P2P Drop →</a>
             </div>
           </div>
 
-          <div class="code-panel" style="margin-top: 6px;">
-            <div class="code-panel-head">
-              <span>Live terminal preview · pockd</span>
-              <span style="font-family: var(--mono); font-size: 0.72rem; color: var(--fg-3);">darwin/arm64 · linux · windows</span>
+          <div>
+            <div class="install-tabs" style="margin-top: 0;">
+              <div class="seg" role="tablist" aria-label="pockd workflow">
+                <button type="button" class="active" data-cli="tui" role="tab" aria-selected="true">Split-pane TUI</button>
+                <button type="button" data-cli="p2p" role="tab" aria-selected="false">Zero-auth P2P</button>
+                <button type="button" data-cli="sync" role="tab" aria-selected="false">Rsync sync</button>
+                <button type="button" data-cli="transfers" role="tab" aria-selected="false">Preview &amp; Links</button>
+              </div>
             </div>
-            <pre style="line-height: 1.6; font-size: 0.8rem;"><span style="color:#6ee7b7">$</span> pockd send ./studio-reel.mov
-  <span style="color:#6ee7b7">●</span> Ready to send <strong>studio-reel.mov</strong> (2.4 GB)
-  <span style="color:#71717a">│</span> Encryption: <span style="color:#67e8f9">X-Wing (ML-KEM-768 + X25519) + XChaCha20-Poly1305</span>
-  <span style="color:#71717a">│</span> Receive on any machine (no login required):
 
-      <span style="color:#6ee7b7"><strong>pockd receive 742-amber-fox</strong></span>
+            <div class="code-panel">
+              <div class="code-panel-head">
+                <span id="cli-label">Interactive split-pane TUI with Kitty Graphics &amp; CSI-u keyboard</span>
+                <button type="button" class="copy-btn" data-copy-target="cli-code">Copy</button>
+              </div>
+              <pre id="cli-code"># Install via Homebrew or curl
+brew install pock-sh/tap/pockd
 
-  <span style="color:#67e8f9">⚡ P2P Send → studio-reel.mov</span>  <span style="color:#71717a">⚡ Direct LAN TCP · X-Wing PQ-E2EE</span>
-  [<span style="color:#6ee7b7">██████████████████░░</span>]  91.4%  2.2 GB / 2.4 GB · 112 MB/s <span style="color:#67e8f9">▂▄▆▇█▇██▆▇██</span> · 2s
+# Sign in via Touch ID / Passkey handoff &amp; launch the full split-pane TUI
+pockd login https://drive.example.com --name home
+pockd ui</pre>
+            </div>
+            <p id="cli-note" class="install-notes">Supports <strong>Kitty Graphics (<code>APC G</code>)</strong>, <strong>iTerm2</strong>, <strong>tmux</strong>, and truecolor half-block fallback, plus <strong>CSI-u keyboard</strong>, SGR mouse, Finder drag-and-drop, and <code>Space</code> multi-select.</p>
+          </div>
+        </div>
 
-<span style="color:#6ee7b7">$</span> pockd sync ./photos home:/Photos --delete -c 6 --bwlimit 25MB
-  <span style="color:#6ee7b7">✓</span> Synced 418 MB (12 added, 2 updated, 1 deleted, 840 unchanged)
+        <div class="tui-window" aria-label="Interactive pockd TUI preview">
+          <div class="tui-chrome">
+            <div class="tui-chrome-left">
+              <div class="win-dots"><span></span><span></span><span></span></div>
+              <div class="tui-tabs" role="tablist" aria-label="Terminal view">
+                <button type="button" class="active" data-tui-tab="ui" role="tab" aria-selected="true">pockd ui</button>
+                <button type="button" data-tui-tab="p2p" role="tab" aria-selected="false">pockd send --preview</button>
+                <button type="button" data-tui-tab="sync" role="tab" aria-selected="false">pockd sync &amp; preview</button>
+              </div>
+            </div>
+            <span class="tui-arch">darwin/arm64 · linux/amd64 · windows · Ghostty / Kitty / Rex / WezTerm</span>
+          </div>
 
-<span style="color:#6ee7b7">$</span> pockd ui   <span style="color:#71717a"># interactive split-pane explorer, / hybrid search &amp; preview</span></pre>
+          <!-- View 1: Full Interactive Split-Pane pockd ui -->
+          <div class="tui-view active" data-tui-view="ui">
+            <div class="tui-topbar">
+              <div>
+                <span class="pill">◆ pockd ui</span>
+                &nbsp;·&nbsp;<span>home <span style="color:#6c7280">(drive.pock.sh)</span></span>
+                &nbsp;·&nbsp;<span class="path">/Studio/Renders</span>
+                &nbsp;·&nbsp;<span style="color:#8b93a3">5 items · 2 selected</span>
+              </div>
+              <span class="proto">Kitty Graphics APC G · CSI-u · SGR Mouse</span>
+            </div>
+
+            <div class="tui-panes">
+              <div class="tui-list">
+                <div class="tui-list-head">
+                  <span>Name (click any row to inspect)</span>
+                  <span style="text-align:right">Size</span>
+                  <span style="text-align:right">Updated</span>
+                </div>
+                <button type="button" class="tui-row selected" data-tui-file="reel">
+                  <span class="name"><span class="mark">✓</span>🎬 studio-reel-4k.mov</span>
+                  <span class="meta">2.4 GB</span>
+                  <span class="meta">2m ago</span>
+                </button>
+                <button type="button" class="tui-row" data-tui-file="library">
+                  <span class="name"><span class="mark">✓</span>🖼 contact-sheet-4x3.png</span>
+                  <span class="meta">2.0 MB</span>
+                  <span class="meta">5m ago</span>
+                </button>
+                <button type="button" class="tui-row" data-tui-file="columns">
+                  <span class="name">&nbsp;&nbsp;📁 lighting-plates/</span>
+                  <span class="meta">18 files</span>
+                  <span class="meta">14m ago</span>
+                </button>
+                <button type="button" class="tui-row" data-tui-file="themes">
+                  <span class="name">&nbsp;&nbsp;📄 render-notes.md</span>
+                  <span class="meta">18.4 KB</span>
+                  <span class="meta">38m ago</span>
+                </button>
+                <button type="button" class="tui-row" data-tui-file="vault">
+                  <span class="name">&nbsp;&nbsp;🔒 signing-keys.pockvlt</span>
+                  <span class="meta">4.2 KB</span>
+                  <span class="meta">2h ago</span>
+                </button>
+
+                <div class="tui-transfer-strip">
+                  <div><span style="color:#67e8f9">⚡ P2P Send → studio-reel-4k.mov</span> &nbsp;<span style="color:#6c7280">⚡ Direct LAN TCP · X-Wing PQ-E2EE</span></div>
+                  <div>[<span style="color:#6ee7b7">██████████████████░░</span>] <strong>91.4%</strong> &nbsp;2.2 GB / 2.4 GB · <span style="color:#6ee7b7">112 MB/s</span> <span style="color:#67e8f9">▂▄▆▇█▇██▆▇██</span> · 2s</div>
+                </div>
+              </div>
+
+              <div class="tui-inspector">
+                <div class="tui-preview-frame">
+                  <img id="tui-insp-img" src="/assets/showcase-transfers.png" alt="Kitty Graphics inline preview" />
+                  <span id="tui-insp-badge" class="tui-preview-badge">APC G · kitty 1440×900</span>
+                </div>
+                <dl class="tui-meta-list">
+                  <dt>File</dt><dd id="tui-insp-name">studio-reel-4k.mov</dd>
+                  <dt>Type</dt><dd id="tui-insp-type">video/quicktime · 3840×2160 · ProRes/H.265</dd>
+                  <dt>Tags</dt><dd id="tui-insp-tags" style="color:#67e8f9">#render #approved #client-review</dd>
+                  <dt>SHA-256</dt><dd id="tui-insp-sha" style="color:#a1a7b5">b6f9c76cdb0a98af8e4b56fed09d96de</dd>
+                  <dt>Link</dt><dd id="tui-insp-link" style="color:#6ee7b7">https://drive.pock.sh/drop/742-amber-fox?preview=1</dd>
+                </dl>
+              </div>
+            </div>
+
+            <div class="tui-footer">
+              <span><kbd>↑↓</kbd> Navigate</span>
+              <span><kbd>Space</kbd> Multi-select</span>
+              <span><kbd>/</kbd> Hybrid search</span>
+              <span><kbd>d</kbd> Download</span>
+              <span><kbd>u</kbd> Upload / Drop</span>
+              <span><kbd>e</kbd> $EDITOR</span>
+              <span><kbd>c</kbd> Share link</span>
+              <span><kbd>s</kbd> Switch server</span>
+              <span><kbd>q</kbd> Quit</span>
+            </div>
+          </div>
+
+          <!-- View 2: Full-width Unclipped pockd send --preview -->
+          <div class="tui-view" data-tui-view="p2p">
+            <pre class="tui-raw-pre"><span style="color:#6ee7b7">$</span> pockd send --preview ./studio-reel-4k.mov
+  <span style="color:#67e8f9">◆</span> Preparing <strong>studio-reel-4k.mov</strong> (2.4 GB)...
+
+  <span style="color:#6ee7b7">●</span> Ready to send <strong>studio-reel-4k.mov</strong> (2.4 GB)  <span style="color:#67e8f9">[stream-preview]</span>
+  <span style="color:#71717a">│</span> Encryption: <span style="color:#67e8f9">X-Wing PQ-E2EE (CLI) · P-256 AES-256-GCM (Browser)</span>
+  <span style="color:#71717a">│</span> Terminal (zero login):  <span style="color:#6ee7b7"><strong>pockd receive 742-amber-fox</strong></span>
+  <span style="color:#71717a">│</span> Quick open (Mac/Rex):   <span style="color:#67e8f9">pockd://drop/742-amber-fox</span>
+  <span style="color:#71717a">│</span> Browser  (zero login):  <span style="color:#67e8f9">https://drive.pock.sh/drop/742-amber-fox?preview=1</span>
+
+  <span style="color:#67e8f9">▶</span> Streaming encrypted byte-ranges for <strong>studio-reel-4k.mov</strong> (2.4 GB) · <span style="color:#a1a7b5">🔒 Blind Relay · Browser P-256 AES-256-GCM E2EE</span>
+  <span style="color:#67e8f9">⚡ P2P Send → studio-reel-4k.mov</span>  <span style="color:#a1a7b5">⚡ Direct LAN TCP · X-Wing PQ-E2EE</span>
+  [<span style="color:#6ee7b7">██████████████████████░░</span>]  91.4%  2.2 GB / 2.4 GB · <span style="color:#6ee7b7">112.4 MB/s</span> <span style="color:#67e8f9">▂▄▆▇█▇██▆▇██</span> · 2s remaining
+  <span style="color:#6ee7b7">✓</span> Delivered <strong>studio-reel-4k.mov</strong> (2.4 GB) · SHA-256 verified · room staying open (--keep-open)</pre>
+          </div>
+
+          <!-- View 3: Full-width Unclipped pockd sync & preview -->
+          <div class="tui-view" data-tui-view="sync">
+            <pre class="tui-raw-pre"><span style="color:#6ee7b7">$</span> pockd sync ./photos home:/Photos --delete -c 6 --bwlimit 25MB
+  <span style="color:#67e8f9">◆</span> Scanning local ./photos (855 files) &amp; remote home:/Photos...
+  <span style="color:#6ee7b7">+</span> upload   2026-11-30/plate-01.exr (142.0 MB) · resumable multipart (6 workers)
+  <span style="color:#fbbf24">~</span> update   2026-11-30/grading-lut.cube (64.2 KB)
+  <span style="color:#f87171">-</span> delete   2026-11-28/draft-temp.png
+  <span style="color:#6ee7b7">✓</span> Synced 418 MB (12 added, 2 updated, 1 deleted, 840 unchanged) · 24.8 MB/s
+
+<span style="color:#6ee7b7">$</span> pockd preview --grid 2 --rex ./shots/
+  <span style="color:#67e8f9">⊞</span> 4 views (2x2 grid)  1304x780  <span style="color:#67e8f9">[kitty]</span>
+  <span style="color:#6ee7b7">✓</span> Preview updated in Rex pane <strong>pock-preview</strong> (--focus=false)
+  <span style="color:#71717a">↗</span> <span style="color:#67e8f9">pockd://rex/workstation/tmp/shots/contact-sheet.png</span></pre>
           </div>
         </div>
       </div>
@@ -1089,32 +1438,52 @@ pockd receive 742-amber-fox</pre>
     });
 
 
-    // CLI workflow tabs
+    // CLI workflow tabs + interactive TUI showcase switcher
     const cliModes = {
+      tui: {
+        label: 'Interactive split-pane TUI with Kitty Graphics & CSI-u keyboard',
+        code: `# Install via Homebrew or curl\nbrew install pock-sh/tap/pockd\n\n# Sign in via Touch ID / Passkey handoff & launch the full split-pane TUI\npockd login https://drive.example.com --name home\npockd ui`,
+        note: 'Supports <strong>Kitty Graphics (<code>APC G</code>)</strong>, <strong>iTerm2</strong>, <strong>tmux</strong>, and truecolor half-block fallback, plus <strong>CSI-u keyboard</strong>, SGR mouse, Finder drag-and-drop, and <code>Space</code> multi-select.',
+        tuiTab: 'ui',
+      },
       p2p: {
-        label: 'Post-quantum X-Wing P2P (no account required)',
-        code: `# Machine A — prints a short code, zero login required\npockd send ./4k-master.mov\n\n# Machine B (terminal, browser at drive.pock.sh/drop/<code>, or offline --lan)\npockd receive 742-amber-fox`,
-        note: 'Encrypted end-to-end with <strong>X-Wing (ML-KEM-768 + X25519)</strong> + XChaCha20-Poly1305. Resumes from <code>.pockpart</code> on interrupt and verifies SHA-256 on completion.',
+        label: 'Post-quantum X-Wing P2P & live browser video streaming (no login)',
+        code: `# Stream a video live into any browser (zero download, seekable!)\npockd send --preview ./studio-reel-4k.mov\n\n# Or receive on another terminal (auto LAN TCP or blind relay, resumable)\npockd receive 742-amber-fox`,
+        note: 'Encrypted end-to-end with <strong>X-Wing (ML-KEM-768 + X25519)</strong> + XChaCha20-Poly1305 (CLI) and <strong>P-256 AES-256-GCM</strong> (Browser). Survives IP switches &amp; verifies SHA-256.',
+        tuiTab: 'p2p',
       },
       sync: {
         label: 'Rsync-style folder sync with live dashboard',
         code: `# Preview diff without transferring\npockd sync --dry-run ./photos home:/Photos\n\n# Sync concurrently with bandwidth cap and mirror deletes\npockd sync ./photos home:/Photos --delete -c 6 --bwlimit 25MB\n\n# Continuous watch mode\npockd sync --watch ./notes home:/Notes`,
         note: 'Skips unchanged files automatically, resumes interrupted multipart chunks and partial downloads, and works across multiple named server profiles.',
+        tuiTab: 'sync',
       },
       transfers: {
-        label: 'Zero-auth public share links & resumable transfers',
-        code: `# Download any /s/ share link with zero login (resumable)\npockd get https://drive.example.com/s/demo --password secret\n\n# Upload into a public upload drop link without logging in\npockd put ./release.zip https://drive.example.com/s/client-drop\n\n# Create a share link and copy it to your clipboard\npockd share /Projects/demo.mp4 --expires 7d --slug demo --copy`,
-        note: 'Interrupted downloads keep <code>.pockpart</code> and resume automatically via HTTP <code>Range</code>; multipart uploads skip already-uploaded parts by fingerprint.',
-      },
-      tui: {
-        label: 'Multi-server profiles, Kitty Graphics previews & TUI',
-        code: `# Sign in via Touch ID / Passkey browser handoff\npockd login https://drive.example.com --name home\npockd servers list && pockd servers use work\n\n# Inline true-pixel Kitty Graphics preview & full-screen TUI (Ghostty/Kitty/WezTerm)\npockd preview /Studio/hero.jpg\npockd ui\n\n# Trigger yt-dlp downloads or manage Smart Auto-Update\npockd grab "https://youtube.com/watch?v=..." /Media\npockd update --server --auto on --channel nightly --idle on`,
-        note: 'Supports <strong>Kitty Graphics &amp; Keyboard protocols</strong> (Ghostty, Kitty, WezTerm) with truecolor half-block fallback, <code>--json</code> output, and shell completions.',
+        label: 'Zero-auth local/grid previews, pockd:// links & public shares',
+        code: `# Render local images, contact-sheet grids, or live watch walls (zero login)\npockd preview --grid 2 --watch 1s --rex ./shots/\n\n# Clickable pockd:// URI handler on macOS & Rex\npockd install-url-handler\npockd open-uri "pockd://rex/workstation/tmp/render.png"`,
+        note: 'Also supports zero-auth <code>/s/</code> share downloads/uploads with <code>.pockpart</code> HTTP <code>Range</code> resume, native Finder mounts (<code>pockd mount</code>), and <code>POCKVLT v1</code> vaults.',
+        tuiTab: 'sync',
       },
     };
     const cliLabel = document.getElementById('cli-label');
     const cliCode = document.getElementById('cli-code');
     const cliNote = document.getElementById('cli-note');
+
+    function setTuiTab(tabName) {
+      document.querySelectorAll('[data-tui-tab]').forEach((b) => {
+        const active = b.dataset.tuiTab === tabName;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      document.querySelectorAll('[data-tui-view]').forEach((v) => {
+        v.classList.toggle('active', v.dataset.tuiView === tabName);
+      });
+    }
+
+    document.querySelectorAll('[data-tui-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => setTuiTab(btn.dataset.tuiTab));
+    });
+
     document.querySelectorAll('[data-cli]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const m = cliModes[btn.dataset.cli];
@@ -1128,6 +1497,79 @@ pockd receive 742-amber-fox</pre>
         cliLabel.textContent = m.label;
         cliCode.textContent = m.code;
         cliNote.innerHTML = m.note;
+        if (m.tuiTab) setTuiTab(m.tuiTab);
+      });
+    });
+
+    // Interactive pockd ui file inspector rows
+    const tuiFiles = {
+      reel: {
+        img: '/assets/showcase-transfers.png',
+        badge: 'APC G · kitty 1440×900',
+        name: 'studio-reel-4k.mov',
+        type: 'video/quicktime · 3840×2160 · ProRes/H.265',
+        tags: '#render #approved #client-review',
+        sha: 'b6f9c76cdb0a98af8e4b56fed09d96de',
+        link: 'https://drive.pock.sh/drop/742-amber-fox?preview=1',
+      },
+      library: {
+        img: '/assets/showcase-library.png',
+        badge: 'APC G · kitty 1304×780 (2×2 grid)',
+        name: 'contact-sheet-4x3.png',
+        type: 'image/png · 2.0 MB · lossless contact sheet',
+        tags: '#qa #contact-sheet #fleet',
+        sha: '948a702f41c8b3e190d2a8c577b1102a',
+        link: 'pockd://rex/workstation/tmp/contact-sheet-4x3.png',
+      },
+      columns: {
+        img: '/assets/showcase-columns.png',
+        badge: 'APC G · folder preview (18 items)',
+        name: 'lighting-plates/',
+        type: 'folder · 18 files · 612 MB total',
+        tags: '#plates #hdri #cycles',
+        sha: 'folder · syncable via pockd sync',
+        link: 'https://drive.pock.sh/s/lighting-plates',
+      },
+      themes: {
+        img: '/assets/showcase-themes.png',
+        badge: 'UTF-8 · $EDITOR auto-version save',
+        name: 'render-notes.md',
+        type: 'text/markdown · 18.4 KB · rev 7',
+        tags: '#spec #notes #semantic-indexed',
+        sha: '3e7c910a88f24d12ab771c99e01493af',
+        link: 'pockd edit /Studio/Renders/render-notes.md',
+      },
+      vault: {
+        img: '/assets/showcase-search.png',
+        badge: 'POCKVLT v1 · XChaCha20-Poly1305',
+        name: 'signing-keys.pockvlt',
+        type: 'application/octet-stream · zero-knowledge vault',
+        tags: '#vault #client-ram-kdf',
+        sha: 'encrypted · path-bound AAD verified',
+        link: 'pockd vault cat /Studio/Renders/signing-keys.pockvlt',
+      },
+    };
+    const inspImg = document.getElementById('tui-insp-img');
+    const inspBadge = document.getElementById('tui-insp-badge');
+    const inspName = document.getElementById('tui-insp-name');
+    const inspType = document.getElementById('tui-insp-type');
+    const inspTags = document.getElementById('tui-insp-tags');
+    const inspSha = document.getElementById('tui-insp-sha');
+    const inspLink = document.getElementById('tui-insp-link');
+
+    document.querySelectorAll('[data-tui-file]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const f = tuiFiles[row.dataset.tuiFile];
+        if (!f) return;
+        document.querySelectorAll('[data-tui-file]').forEach((r) => r.classList.remove('selected'));
+        row.classList.add('selected');
+        inspImg.src = f.img;
+        inspBadge.textContent = f.badge;
+        inspName.textContent = f.name;
+        inspType.textContent = f.type;
+        inspTags.textContent = f.tags;
+        inspSha.textContent = f.sha;
+        inspLink.textContent = f.link;
       });
     });
 
