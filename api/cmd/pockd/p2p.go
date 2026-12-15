@@ -164,6 +164,10 @@ type p2pHelloMsg struct {
 	Streaming     bool     `json:"streaming,omitempty"`
 	Preview       bool     `json:"preview,omitempty"`
 	SupportsRange bool     `json:"supports_range,omitempty"`
+	Secret        bool     `json:"secret,omitempty"`
+	LiveSecret    bool     `json:"live_secret,omitempty"`
+	BurnAfterRead bool     `json:"burn_after_read,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds,omitempty"`
 	KeepOpen      bool     `json:"keep_open,omitempty"`
 	MLKEMEncap    string   `json:"mlkem_ek,omitempty"`
 	X25519Pub     string   `json:"x25519_pub,omitempty"`

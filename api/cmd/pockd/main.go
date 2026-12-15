@@ -89,6 +89,7 @@ func usage() {
   sync <src> <dst>         Rsync-style folder sync (--dry-run, --delete, --watch, -c N)
   send <file>              Zero-auth P2P send (X-Wing PQ-E2EE, LAN direct + blind relay)
   receive <code>           Zero-auth P2P receive (resumable, SHA-256 verified)
+  secret <send|recv|live>  Zero-disk E2EE P2P secret/key sharing (.env, SSH keys, --live sync)
   preview <file|path|id>   Render local or remote image inline (Kitty Graphics + half-block)
   open-uri <pockd://...>   Fetch & open a pockd://drop, pockd://rex, or Drive URI locally
   install-url-handler      Register macOS pockd:// URL scheme handler (click links in Rex)
@@ -223,6 +224,8 @@ func main() {
 		err = cmdSend(ctx, args)
 	case "receive", "recv":
 		err = cmdReceive(ctx, args)
+	case "secret", "sec", "key":
+		err = cmdSecret(ctx, args)
 	case "open-uri":
 		err = cmdOpenURI(ctx, args)
 	case "install-url-handler":
@@ -393,6 +396,21 @@ func printCommandHelp(cmd string) {
   --ratio PCT         Rex split width percentage (default 42)
   --block, -b ID      Anchor Rex block ID (defaults to $REX_BLOCK)
 `, cBold("pockd preview"), cBold("Usage:"), cBold("Flags:"))
+	case "secret", "sec", "key":
+		fmt.Printf(`%s — Zero-disk Post-Quantum E2EE P2P secret & key sharing (one-shot + live sync)
+
+%s
+  pockd secret send [--live] [--ttl 10m] [--keep-open] [--name label] [file|text|-]
+  pockd secret live [file]                         Shortcut for send --live
+  pockd secret recv [-o file] [--env] [--clip] [--raw] [--reveal] <code>
+
+%s
+  pockd secret send .env                           Burn-after-read .env drop (+ browser link)
+  pockd secret live .env                           Live-sync edits to .env over E2EE P2P
+  eval "$(pockd secret recv 742-amber-fox --env)"  Load keys directly into shell (zero disk)
+  pockd secret recv 742-amber-fox --clip           Copy secret straight to clipboard
+  pockd secret recv 742-amber-fox -o .env          Save with strict 0600 permissions
+`, cBold("pockd secret"), cBold("Usage:"), cBold("Examples:"))
 	case "open-uri":
 		fmt.Printf(`%s — Fetch and open a pockd:// URI locally
 
@@ -414,7 +432,7 @@ func cmdCompletion(args []string) error {
 	if len(args) > 0 {
 		sh = strings.ToLower(args[0])
 	}
-	cmds := "login logout whoami servers ls tree stat cat edit get put sync send receive preview open-uri install-url-handler ui mkdir mv rm open search ask share shares tag grab mount vault status update completion version help"
+	cmds := "login logout whoami servers ls tree stat cat edit get put sync send receive secret preview open-uri install-url-handler ui mkdir mv rm open search ask share shares tag grab mount vault status update completion version help"
 	switch sh {
 	case "bash":
 		fmt.Printf(`_pockd_complete() {
@@ -448,6 +466,7 @@ _pockd() {
     'sync:Rsync-style folder sync (--dry-run, --delete, --watch)'
     'send:Zero-auth P2P send (X-Wing PQ-E2EE)'
     'receive:Zero-auth P2P receive (resumable)'
+    'secret:Zero-disk E2EE P2P secret & live key sharing'
     'preview:Render local or remote image inline (Kitty Graphics + half-block)'
     'open-uri:Fetch and open a pockd:// URI locally'
     'install-url-handler:Register macOS pockd:// URL scheme handler'

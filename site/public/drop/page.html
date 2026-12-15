@@ -39,9 +39,9 @@
     .badge { font-family: var(--mono); font-size: 0.72rem; color: var(--accent); background: rgba(52,211,153,0.1); border: 1px solid rgba(52,211,153,0.28); padding: 4px 9px; border-radius: 999px; }
     h1 { margin: 0 0 6px; font-size: 1.45rem; letter-spacing: -0.02em; }
     .sub { margin: 0 0 20px; color: var(--fg-2); font-size: 0.9rem; line-height: 1.5; }
-    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--bg); border: 1px solid var(--border); padding: 4px; border-radius: 11px; margin-bottom: 18px; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; background: var(--bg); border: 1px solid var(--border); padding: 4px; border-radius: 11px; margin-bottom: 18px; }
     .tabs button {
-      background: transparent; color: var(--fg-2); border: 0; padding: 9px; border-radius: 8px; font-weight: 600; font-size: 0.88rem; cursor: pointer;
+      background: transparent; color: var(--fg-2); border: 0; padding: 9px 6px; border-radius: 8px; font-weight: 600; font-size: 0.84rem; cursor: pointer;
     }
     .tabs button.active { background: var(--surface-2); color: var(--fg); }
     input[type="text"] {
@@ -122,6 +122,34 @@
     .hint { font-size: 0.76rem; color: var(--fg-3); margin-top: 8px; }
     .foot { margin-top: 18px; font-size: 0.78rem; color: var(--fg-3); text-align: center; }
     .foot a { color: var(--fg-2); text-decoration: none; }
+
+    /* Secret & Live Key Vault UI */
+    textarea.secret-input {
+      width: 100%; min-height: 150px; background: var(--bg); border: 1px solid var(--border); color: var(--fg);
+      font-family: var(--mono); font-size: 0.84rem; line-height: 1.5; padding: 12px 14px; border-radius: 10px;
+      outline: none; resize: vertical; margin-bottom: 10px;
+    }
+    textarea.secret-input:focus { border-color: var(--accent); }
+    .secret-env-list { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+    .secret-row {
+      display: grid; grid-template-columns: minmax(110px, 0.9fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center;
+      padding: 8px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-family: var(--mono); font-size: 0.78rem;
+    }
+    .secret-key { color: var(--cyan); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .secret-val { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .secret-val.masked { color: var(--fg-3); letter-spacing: 0.08em; }
+    .secret-row-btns { display: flex; gap: 6px; }
+    .secret-mini-btn {
+      background: var(--surface-2); color: var(--fg-2); border: 1px solid var(--border); border-radius: 6px;
+      padding: 4px 8px; font-family: var(--mono); font-size: 0.72rem; cursor: pointer;
+    }
+    .secret-mini-btn:hover { border-color: var(--accent); color: var(--fg); }
+    .live-editor-wrap { width: 100%; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .live-badge {
+      display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 0.72rem;
+      color: var(--accent); background: rgba(52,211,153,0.12); border: 1px solid rgba(52,211,153,0.3);
+      padding: 2px 8px; border-radius: 999px;
+    }
   </style>
 </head>
 <body>
@@ -135,7 +163,8 @@
 
     <div class="tabs">
       <button id="tab-rx" class="active" type="button">Receive / Stream</button>
-      <button id="tab-tx" type="button">Send</button>
+      <button id="tab-tx" type="button">Send File</button>
+      <button id="tab-sec" type="button">🔒 Secret / Key</button>
     </div>
 
     <div id="pane-rx">
@@ -177,6 +206,22 @@
       <div id="dropzone" class="dropzone">Click or drop a file here to stream or send<br /><span style="font-size:0.78rem;color:var(--fg-3)">Streams in 256 KB E2EE slices — works with <code>pockd receive</code> or live browser preview</span></div>
       <input id="file-in" type="file" style="display:none;" />
       <div id="tx-info" style="display:none;" class="codebox"></div>
+    </div>
+
+    <div id="pane-sec" style="display:none;">
+      <input id="sec-name-in" type="text" placeholder="Label (e.g. .env.prod, id_ed25519, api-keys.txt)" value=".env" autocomplete="off" spellcheck="false" />
+      <textarea id="sec-text-in" class="secret-input" placeholder="Paste .env keys, API tokens, SSH private keys, or secure notes here (zero disk, end-to-end encrypted)..."></textarea>
+      <label class="toggle-row">
+        <input id="sec-live-chk" type="checkbox" />
+        <span><strong>Live bidirectional sync</strong> (stay connected &amp; push real-time encrypted revisions)</span>
+      </label>
+      <label class="toggle-row">
+        <input id="sec-burn-chk" type="checkbox" checked />
+        <span>Burn after read (one-shot: closes room immediately after delivery)</span>
+      </label>
+      <button id="sec-send-btn" class="btn stream" type="button">🔒 Create E2EE Secret Link</button>
+      <button id="sec-push-btn" class="btn secondary" type="button" style="display:none;">↑ Push Live Encrypted Revision</button>
+      <div id="sec-info" style="display:none;" class="codebox"></div>
     </div>
 
     <div id="prog-wrap" class="prog-wrap">
@@ -357,6 +402,62 @@
       return entries;
     }
 
+    // Secret 0x05 frame helpers (byte-compatible with pockd secret send/recv!)
+    async function makeSecretFrameJS(aesKey, payload) {
+      const sha = payload.sha256 || hex(await crypto.subtle.digest('SHA-256', enc.encode(payload.text || '')));
+      const obj = {
+        rev: payload.rev || 1,
+        name: payload.name || 'secret.txt',
+        text: payload.text || '',
+        sha256: sha,
+        updated_at: new Date().toISOString(),
+        sender: payload.sender || 'browser',
+        burn: !!payload.burn,
+      };
+      const plain = enc.encode(JSON.stringify(obj));
+      const aad = new Uint8Array(9);
+      aad[0] = 0x05;
+      new DataView(aad.buffer).setBigUint64(1, BigInt(obj.rev), false);
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, aesKey, plain));
+      const frame = new Uint8Array(9 + 12 + ct.length);
+      frame.set(aad, 0);
+      frame.set(nonce, 9);
+      frame.set(ct, 21);
+      return frame;
+    }
+    async function openSecretFrameJS(aesKey, frame) {
+      if (frame.length < 21 || frame[0] !== 0x05) throw new Error('Invalid secret frame');
+      const aad = frame.subarray(0, 9);
+      const nonce = frame.subarray(9, 21);
+      const ct = frame.subarray(21);
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, aesKey, ct);
+      const obj = JSON.parse(dec.decode(plain));
+      if (obj.sha256) {
+        const got = hex(await crypto.subtle.digest('SHA-256', enc.encode(obj.text || '')));
+        if (got !== obj.sha256) throw new Error('Secret SHA-256 verification failed');
+      }
+      return obj;
+    }
+    function parseEnvLines(text) {
+      const out = [];
+      for (const rawLine of (text || '').split(/\r?\n/)) {
+        let line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        if (line.startsWith('export ')) line = line.slice(7).trim();
+        const eq = line.indexOf('=');
+        if (eq <= 0) continue;
+        const key = line.slice(0, eq).trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+        let val = line.slice(eq + 1).trim();
+        if (val.length >= 2 && ((val[0] === '"' && val[val.length - 1] === '"') || (val[0] === "'" && val[val.length - 1] === "'"))) {
+          val = val.slice(1, -1);
+        }
+        out.push({ key, val });
+      }
+      return out;
+    }
+
     const progWrap = document.getElementById('prog-wrap');
     const progFill = document.getElementById('prog-fill');
     const statusEl = document.getElementById('status');
@@ -369,15 +470,27 @@
 
     const tabRx = document.getElementById('tab-rx');
     const tabTx = document.getElementById('tab-tx');
+    const tabSec = document.getElementById('tab-sec');
     const paneRx = document.getElementById('pane-rx');
     const paneTx = document.getElementById('pane-tx');
-    tabRx.onclick = () => { tabRx.classList.add('active'); tabTx.classList.remove('active'); paneRx.style.display = ''; paneTx.style.display = 'none'; };
-    tabTx.onclick = () => { tabTx.classList.add('active'); tabRx.classList.remove('active'); paneTx.style.display = ''; paneRx.style.display = 'none'; };
+    const paneSec = document.getElementById('pane-sec');
+    function selectTab(which) {
+      tabRx.classList.toggle('active', which === 'rx');
+      tabTx.classList.toggle('active', which === 'tx');
+      tabSec.classList.toggle('active', which === 'sec');
+      paneRx.style.display = which === 'rx' ? '' : 'none';
+      paneTx.style.display = which === 'tx' ? '' : 'none';
+      paneSec.style.display = which === 'sec' ? '' : 'none';
+    }
+    tabRx.onclick = () => selectTab('rx');
+    tabTx.onclick = () => selectTab('tx');
+    tabSec.onclick = () => selectTab('sec');
 
     const m = location.pathname.match(/^\/drop\/([^/?#]+)/);
     const codeIn = document.getElementById('code-in');
     const urlParams = new URLSearchParams(location.search);
     const autoPreviewFlag = ['1', 'true', 'yes'].includes((urlParams.get('preview') || urlParams.get('stream') || '').toLowerCase());
+    const autoSecretFlag = ['1', 'true', 'yes'].includes((urlParams.get('secret') || '').toLowerCase());
     if (m && m[1]) codeIn.value = decodeURIComponent(m[1]);
 
     // Pre-warm Service Worker in background so range video streaming is instant
@@ -437,6 +550,135 @@
       let rangeQueue = [];
       let activeRange = null;
       let rangeBytesStreamed = 0;
+      let secretLastRev = 0;
+      let secretRevealed = false;
+      let secretCurrentText = '';
+
+      function renderSecretVault(payload, curHello) {
+        secretLastRev = Math.max(secretLastRev, Number(payload.rev) || 1);
+        secretCurrentText = payload.text || '';
+        cardEl.classList.add('wide');
+        stageEl.style.display = 'block';
+        const liveTag = curHello.live_secret ? ` · ● LIVE rev #${secretLastRev}` : (payload.burn ? ' · 🔥 Burned after read' : '');
+        stageTitle.textContent = `🔒 ${payload.name || curHello.file_name || 'secret.txt'}${liveTag}`;
+        stageSaveBtn.style.display = '';
+        stageSaveBtn.textContent = 'Save File';
+        stageSaveBtn.onclick = () => triggerBlobDownload(new Blob([secretCurrentText], { type: 'text/plain;charset=utf-8' }), payload.name || curHello.file_name || 'secret.txt');
+
+        stageBody.innerHTML = '';
+
+        // Top quick actions row (Copy All + Reveal/Hide All)
+        const bar = document.createElement('div');
+        bar.style.cssText = 'width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;';
+        const leftInfo = document.createElement('div');
+        leftInfo.style.cssText = 'font-family:var(--mono);font-size:0.76rem;color:var(--fg-2);display:flex;align-items:center;gap:8px;';
+        if (curHello.live_secret) {
+          leftInfo.innerHTML = `<span class="live-badge">● LIVE E2EE · rev #${secretLastRev}</span><span>${fmtSize(secretCurrentText.length)} · zero disk</span>`;
+        } else {
+          leftInfo.textContent = `${fmtSize(secretCurrentText.length)} · SHA-256 verified · RAM only`;
+        }
+        const rightBtns = document.createElement('div');
+        rightBtns.style.cssText = 'display:flex;gap:6px;';
+        const copyAllBtn = document.createElement('button');
+        copyAllBtn.type = 'button';
+        copyAllBtn.className = 'secret-mini-btn';
+        copyAllBtn.textContent = 'Copy All';
+        copyAllBtn.onclick = async () => {
+          await navigator.clipboard.writeText(secretCurrentText);
+          copyAllBtn.textContent = '✓ Copied';
+          setTimeout(() => { copyAllBtn.textContent = 'Copy All'; }, 1400);
+        };
+        const revBtn = document.createElement('button');
+        revBtn.type = 'button';
+        revBtn.className = 'secret-mini-btn';
+        revBtn.textContent = secretRevealed ? 'Hide Values' : 'Reveal Values';
+        revBtn.onclick = () => {
+          secretRevealed = !secretRevealed;
+          renderSecretVault(payload, curHello);
+        };
+        rightBtns.append(copyAllBtn, revBtn);
+        bar.append(leftInfo, rightBtns);
+        stageBody.appendChild(bar);
+
+        const envRows = parseEnvLines(secretCurrentText);
+        if (envRows.length > 0) {
+          const list = document.createElement('div');
+          list.className = 'secret-env-list';
+          for (const row of envRows) {
+            let rowShown = secretRevealed;
+            const rEl = document.createElement('div');
+            rEl.className = 'secret-row';
+            const kEl = document.createElement('span');
+            kEl.className = 'secret-key';
+            kEl.textContent = row.key;
+            const vEl = document.createElement('span');
+            vEl.className = rowShown ? 'secret-val' : 'secret-val masked';
+            vEl.textContent = rowShown ? row.val : '•'.repeat(Math.min(20, Math.max(8, row.val.length)));
+            const bWrap = document.createElement('div');
+            bWrap.className = 'secret-row-btns';
+            const rBtn = document.createElement('button');
+            rBtn.type = 'button'; rBtn.className = 'secret-mini-btn';
+            rBtn.textContent = rowShown ? 'Hide' : 'Show';
+            rBtn.onclick = () => {
+              rowShown = !rowShown;
+              vEl.className = rowShown ? 'secret-val' : 'secret-val masked';
+              vEl.textContent = rowShown ? row.val : '•'.repeat(Math.min(20, Math.max(8, row.val.length)));
+              rBtn.textContent = rowShown ? 'Hide' : 'Show';
+            };
+            const cBtn = document.createElement('button');
+            cBtn.type = 'button'; cBtn.className = 'secret-mini-btn';
+            cBtn.textContent = 'Copy';
+            cBtn.onclick = async () => {
+              await navigator.clipboard.writeText(row.val);
+              cBtn.textContent = '✓';
+              setTimeout(() => { cBtn.textContent = 'Copy'; }, 1200);
+            };
+            bWrap.append(rBtn, cBtn);
+            rEl.append(kEl, vEl, bWrap);
+            list.appendChild(rEl);
+          }
+          stageBody.appendChild(list);
+        } else {
+          const pre = document.createElement('pre');
+          pre.className = 'code-view';
+          pre.textContent = secretRevealed ? secretCurrentText : '••••••••••••••••••••••••••••••••\n(Click "Reveal Values" or "Copy All" above)';
+          stageBody.appendChild(pre);
+        }
+
+        // Bidirectional live editor when --live is active!
+        if (curHello.live_secret) {
+          const edWrap = document.createElement('div');
+          edWrap.className = 'live-editor-wrap';
+          const lbl = document.createElement('div');
+          lbl.style.cssText = 'font-family:var(--mono);font-size:0.74rem;color:var(--fg-2);margin-bottom:6px;';
+          lbl.textContent = 'Live two-way E2EE edit (pushes encrypted revision straight back to sender):';
+          const ta = document.createElement('textarea');
+          ta.className = 'secret-input';
+          ta.style.minHeight = '105px';
+          ta.value = secretCurrentText;
+          const pushBtn = document.createElement('button');
+          pushBtn.type = 'button';
+          pushBtn.className = 'btn stream sm';
+          pushBtn.textContent = `↑ Push Live Update (rev #${secretLastRev + 1})`;
+          pushBtn.onclick = async () => {
+            if (!ws || ws.readyState !== WebSocket.OPEN || !aesKey) return;
+            const nextRev = secretLastRev + 1;
+            const frame = await makeSecretFrameJS(aesKey, {
+              rev: nextRev,
+              name: payload.name || curHello.file_name || 'secret.txt',
+              text: ta.value,
+              sender: 'browser',
+            });
+            ws.send(frame);
+            secretLastRev = nextRev;
+            secretCurrentText = ta.value;
+            renderSecretVault({ ...payload, rev: nextRev, text: ta.value }, curHello);
+            setStatus(`↑ Pushed encrypted rev #${nextRev} back to peer`, 'ok', 100);
+          };
+          edWrap.append(lbl, ta, pushBtn);
+          stageBody.appendChild(edWrap);
+        }
+      }
 
       function cleanupPreviewSession() {
         cancelled = true;
@@ -741,6 +983,41 @@
                   return;
                 }
 
+                // Zero-knowledge Secret / Live Key room!
+                if (hello.secret) {
+                  if (autoSecretFlag || autoPreview) {
+                    mode = 'secret';
+                    accepted = true;
+                    confirmBox.style.display = 'none';
+                    await sendAccept(hello, '');
+                    return;
+                  }
+                  document.getElementById('rx-file-name').textContent = '🔒 ' + (hello.file_name || 'secret.txt');
+                  const tag = hello.live_secret ? 'Live E2EE Secret Sync' : (hello.burn_after_read ? 'Burn-After-Read Secret' : 'E2EE Secret');
+                  document.getElementById('rx-file-meta').textContent = `${tag} · ${fmtSize(Math.max(0, hello.file_size || 0))} · zero disk`;
+                  previewBtn.style.display = '';
+                  previewBtn.textContent = hello.live_secret ? '🔒 Connect to Live E2EE Secret' : '🔒 Decrypt Secret in Memory (Zero Disk)';
+                  previewBtn.onclick = async () => {
+                    mode = 'secret';
+                    accepted = true;
+                    confirmBox.style.display = 'none';
+                    await sendAccept(hello, '');
+                  };
+                  diskBtn.style.display = 'none';
+                  ramBtn.style.display = 'none';
+                  confirmBox.style.display = 'block';
+                  setStatus('Confirm above to decrypt secret into memory (never touches disk).', '', 4);
+                  declineBtn.onclick = () => {
+                    cancelled = true;
+                    confirmBox.style.display = 'none';
+                    try { ws.send(JSON.stringify({ type: 'reject' })); ws.close(); } catch {}
+                    setStatus('Secret declined.', '');
+                    btn.disabled = false;
+                  };
+                  return;
+                }
+                ramBtn.style.display = '';
+
                 const pInfo = classifyPreview(hello.file_name, hello.mime_type, hello.is_archive);
                 // Auto-stream immediately if ?preview=1 OR sender passed `pockd send --preview`!
                 if (pInfo && (autoPreview || hello.preview)) {
@@ -803,6 +1080,22 @@
             }
 
             const frame = new Uint8Array(ev.data);
+
+            // Encrypted Secret / Live Key payload frame (0x05)
+            if (frame[0] === 0x05 && aesKey && hello) {
+              const secPayload = await openSecretFrameJS(aesKey, frame);
+              renderSecretVault(secPayload, hello);
+              if (hello.live_secret) {
+                setStatus(`● Live E2EE secret synced · rev #${secPayload.rev} (${fmtSize(secPayload.text.length)})`, 'ok', 100);
+              } else {
+                completed = true;
+                ws.send(JSON.stringify({ type: 'done' }));
+                ws.close();
+                setStatus(`✓ Decrypted ${secPayload.name || hello.file_name} · SHA-256 verified${secPayload.burn ? ' · room burned' : ''}`, 'ok', 100);
+                btn.disabled = false;
+              }
+              return;
+            }
 
             // On-demand encrypted Byte-Range response frames (mode === 'preview-stream')
             if (mode === 'preview-stream') {
@@ -902,11 +1195,140 @@
       connectWS();
     }
 
-    document.getElementById('rx-btn').onclick = () => startReceive(autoPreviewFlag);
-    if (m && m[1] && autoPreviewFlag) {
-      // Auto-connect & stream immediately when opened with ?preview=1!
+    document.getElementById('rx-btn').onclick = () => startReceive(autoPreviewFlag || autoSecretFlag);
+    if (m && m[1] && (autoPreviewFlag || autoSecretFlag)) {
+      // Auto-connect immediately when opened with ?preview=1 or ?secret=1!
       startReceive(true);
     }
+
+    // BROWSER SECRET / LIVE KEY SENDER (#pane-sec -> works with `pockd secret recv` & Browser!)
+    let activeSecCleanup = null;
+    document.getElementById('sec-send-btn').onclick = async () => {
+      if (activeSecCleanup) { activeSecCleanup(); activeSecCleanup = null; }
+      const nameIn = document.getElementById('sec-name-in');
+      const textIn = document.getElementById('sec-text-in');
+      const liveChk = document.getElementById('sec-live-chk');
+      const burnChk = document.getElementById('sec-burn-chk');
+      const pushBtn = document.getElementById('sec-push-btn');
+      const secInfo = document.getElementById('sec-info');
+
+      const name = (nameIn.value || '').trim() || 'secret.txt';
+      const isLive = liveChk.checked;
+      const keepOpen = isLive || !burnChk.checked;
+      if (!isLive && !textIn.value.trim()) {
+        setStatus('Enter or paste secret text first.', 'warn');
+        return;
+      }
+
+      const r = new Uint8Array(4); crypto.getRandomValues(r);
+      const code = `${100 + ((r[0]<<8|r[1]) % 900)}-${WORDS[r[2]%WORDS.length]}-${WORDS[r[3]%WORDS.length]}`;
+      const room = await deriveRoom(code);
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsURL = `${wsProto}//${location.host}/p2p/ws/${room}?role=sender${keepOpen ? '&keep_open=1' : ''}`;
+      const link = `${location.origin}/drop/${code}?secret=1`;
+
+      secInfo.style.display = 'block';
+      secInfo.innerHTML = `<div style="color:var(--fg-2);margin-bottom:6px">Receive E2EE Secret (${isLive ? '● LIVE bidirectional sync' : (keepOpen ? 'keep-open' : '🔥 burn-after-read')}):</div>
+        <div style="color:var(--accent);font-weight:700;margin-bottom:4px">pockd secret recv ${code}</div>
+        <div style="color:var(--fg-2);font-size:0.78rem;margin-bottom:6px">eval "$(pockd secret recv ${code} --env)"</div>
+        <div><a href="${link}" style="color:var(--cyan)" target="_blank">${link}</a></div>`;
+
+      let rev = 1;
+      let doneAll = false;
+      let curWS = null;
+      let curAES = null;
+      let retry = 0;
+
+      pushBtn.style.display = isLive ? '' : 'none';
+      pushBtn.onclick = async () => {
+        if (!curWS || curWS.readyState !== WebSocket.OPEN || !curAES) {
+          setStatus('Waiting for a peer to connect before pushing live revision...', 'warn');
+          return;
+        }
+        rev++;
+        const frame = await makeSecretFrameJS(curAES, { rev, name, text: textIn.value, sender: 'browser', burn: !keepOpen });
+        curWS.send(frame);
+        setStatus(`↑ Pushed live encrypted rev #${rev} (${fmtSize(textIn.value.length)})`, 'ok', 100);
+      };
+
+      activeSecCleanup = () => {
+        doneAll = true;
+        try { if (curWS) curWS.close(); } catch {}
+        pushBtn.style.display = 'none';
+      };
+
+      async function openSecretSender() {
+        if (doneAll) return;
+        const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+        const pubB64 = b64e(await crypto.subtle.exportKey('raw', kp.publicKey));
+        const sha = hex(await crypto.subtle.digest('SHA-256', enc.encode(textIn.value || '')));
+        const mac = await computeMAC(code, 'sender', `${pubB64}:${sha}`);
+        const hello = {
+          type: 'hello', file_name: name, file_size: (textIn.value || '').length, file_sha256: sha,
+          mime_type: 'text/plain; charset=utf-8', secret: true, live_secret: isLive,
+          burn_after_read: !keepOpen, keep_open: keepOpen, p256_pub: pubB64, auth_mac: mac,
+        };
+        const ws = new WebSocket(wsURL);
+        ws.binaryType = 'arraybuffer';
+        curWS = ws;
+        curAES = null;
+        setStatus(`🔒 Waiting for receiver (${code})...`, '', 10);
+
+        ws.onopen = () => { retry = 0; ws.send(JSON.stringify(hello)); };
+        ws.onclose = () => {
+          curAES = null;
+          if (!doneAll) {
+            retry++;
+            const delay = Math.min(5000, 500 * Math.pow(1.6, Math.min(retry, 6)));
+            setStatus('↻ Reconnecting secret room...', 'warn');
+            setTimeout(openSecretSender, delay);
+          }
+        };
+        ws.onmessage = async (ev) => {
+          if (typeof ev.data !== 'string') {
+            const frame = new Uint8Array(ev.data);
+            if (frame[0] === 0x05 && curAES && isLive) {
+              const incoming = await openSecretFrameJS(curAES, frame);
+              rev = Math.max(rev, Number(incoming.rev) || rev);
+              textIn.value = incoming.text || '';
+              setStatus(`↓ Received live encrypted edit rev #${rev} from peer`, 'ok', 100);
+            }
+            return;
+          }
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'peer_joined' || msg.type === 'hello_req') { ws.send(JSON.stringify(hello)); return; }
+          if (msg.type === 'peer_disconnected') { curAES = null; setStatus('↻ Peer detached — secret room staying open...', 'warn'); return; }
+          if (msg.type === 'reject') { if (!keepOpen) { doneAll = true; ws.close(); } setStatus('Peer declined secret.', 'warn'); return; }
+          if (msg.type === 'done') {
+            if (!keepOpen) {
+              doneAll = true;
+              ws.send(JSON.stringify({ type: 'close_room' }));
+              ws.close();
+              setStatus(`✓ Secret delivered & burned (${code})`, 'ok', 100);
+            } else {
+              setStatus(`✓ Delivered rev #${rev} · room staying open (${code})`, 'ok', 100);
+            }
+            return;
+          }
+          if (msg.type === 'accept') {
+            try {
+              const want = await computeMAC(code, 'receiver', msg.p256_pub || '');
+              if (msg.auth_mac !== want) throw new Error('Receiver MAC mismatch');
+              const peerKey = await crypto.subtle.importKey('raw', b64d(msg.p256_pub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+              const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, kp.privateKey, 256);
+              curAES = await deriveAESKey(shared, code);
+              const frame = await makeSecretFrameJS(curAES, { rev, name, text: textIn.value || '', sender: 'browser', burn: !keepOpen });
+              ws.send(frame);
+              setStatus(isLive ? `● Live E2EE secret connected · pushed rev #${rev}` : `✓ Sent encrypted secret · waiting for ACK...`, 'ok', 100);
+            } catch (e) {
+              setStatus('Error: ' + e.message, 'err');
+            }
+          }
+        };
+      }
+
+      openSecretSender();
+    };
 
     // STREAMING SEND from Browser (supports full transfer AND live E2EE byte-range streaming!)
     const dz = document.getElementById('dropzone');

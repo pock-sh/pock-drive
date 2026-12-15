@@ -41,6 +41,16 @@ func parsePockdURI(raw string) (*pockdURI, error) {
 	q := u.Query()
 	res := &pockdURI{Raw: raw}
 	switch strings.ToLower(u.Host) {
+	case "secret", "sec":
+		code := strings.Trim(u.Path, "/")
+		if code == "" {
+			return nil, fmt.Errorf("missing secret code in %q", raw)
+		}
+		res.Kind = "secret"
+		res.Code = code
+		res.Relay = strings.TrimSpace(q.Get("relay"))
+		return res, nil
+
 	case "drop", "receive", "recv":
 		code := strings.Trim(u.Path, "/")
 		if code == "" {
@@ -220,6 +230,23 @@ func cmdOpenURI(ctx context.Context, args []string) error {
 	var via string
 
 	switch parsed.Kind {
+	case "secret":
+		relay := parsed.Relay
+		if relay == "" {
+			relay = defaultDropRelay
+		}
+		targetURL := strings.TrimRight(relay, "/") + "/drop/" + parsed.Code + "?secret=1"
+		if !noOpen {
+			if err := openLocalFile(targetURL, false); err != nil {
+				return err
+			}
+		}
+		if globalJSON {
+			return printJSON(map[string]any{"ok": true, "kind": "secret", "url": targetURL, "opened": !noOpen})
+		}
+		fmt.Printf("  %s Opened secret vault %s\n", cGreen("✓"), cCyan(targetURL))
+		return nil
+
 	case "drop":
 		destDir := filepath.Join(previewCacheRoot(), "drop-"+sanitizePathSegment(parsed.Code))
 		if err := os.MkdirAll(destDir, 0o755); err != nil {

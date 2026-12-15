@@ -112,11 +112,12 @@ Every server includes the built-in Web UI and `/s/*` share pages by default (`DR
 A fast, standalone Go CLI (`api/cmd/pockd` — full guide in [docs/cli.md](docs/cli.md)) for P2P drops, terminal previews, scripting, and Drive management — install via `brew install pock-sh/tap/pockd` or `curl -fsSL https://drive.pock.sh | bash -s -- --cli --yes`.
 
 ```bash
-# Zero-auth Post-Quantum P2P transfers (no account or login required!)
-pockd send ./4k-master.mov               # CLI code + pockd://drop/... + drive.pock.sh/drop/... + QR
-pockd send --keep-open ./release-dir/    # stream folder (tar.gz) to multiple receivers
-pockd send --lan ./archive.tar           # offline LAN discovery + direct TCP (zero internet)
-pockd receive 742-amber-fox              # prompts for destination; resumes cleanly across IP drops
+# Zero-auth Post-Quantum P2P transfers & live secret/key sharing (no login required!)
+pockd send --preview ./4k-master.mov      # seekable browser stream + CLI code + QR
+pockd receive 742-amber-fox               # prompts for destination; resumes cleanly across IP drops
+pockd secret send .env                    # burn-after-read zero-disk .env/key drop (+ ?secret=1 UI)
+pockd secret live .env                    # live bidirectional E2EE .env sync (CLI <-> CLI or Browser)
+eval "$(pockd secret recv <code> --env)"  # load keys straight into shell without touching disk
 
 # Zero-auth inline Kitty Graphics previews, live mosaic walls & clickable pockd:// URIs
 pockd preview ./screenshot.png                       # Kitty Graphics / iTerm2 / half-block auto-detect

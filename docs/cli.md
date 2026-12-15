@@ -268,6 +268,13 @@ pockd send ./project-assets               # prints CLI code + https://drive.pock
 pockd send --preview ./demo-render.mp4    # prints https://drive.pock.sh/drop/<code>?preview=1 (seekable live stream, zero download!)
 pg_dump mydb | pockd send - --name db.sql
 
+# Zero-disk Post-Quantum E2EE secret & key sharing (one-shot burn-after-read OR --live bidirectional sync!)
+pockd secret send .env                    # zero-disk RAM-only burn-after-read + /drop/<code>?secret=1
+pockd secret live .env                    # watches .env & pushes encrypted revisions live to CLI or browser
+eval "$(pockd secret recv <code> --env)"  # inject received KEY=VALUE pairs straight into shell (zero disk)
+pockd secret recv <code> --clip           # copy directly to clipboard (works over SSH via OSC 52)
+pockd secret recv <code> -o .env          # atomic save with strict 0600 permissions
+
 # Offline LAN P2P (zero internet, local UDP discovery + direct TCP X-Wing E2EE)
 pockd send --lan ./big-archive.tar
 pockd receive --lan <code>
