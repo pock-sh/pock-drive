@@ -530,7 +530,8 @@
       let aesKey = null;
       let hello = null;
       let accepted = false;
-      let mode = 'download'; // 'download' | 'preview-blob' | 'preview-stream'
+      let lastAcceptedPeerPub = '';
+      let mode = 'download'; // 'download' | 'preview-blob' | 'preview-stream' | 'secret'
       let completed = false;
       let cancelled = false;
       let fileWritable = null;
@@ -896,6 +897,7 @@
       }
 
       async function sendAccept(curHello, reqMode) {
+        lastAcceptedPeerPub = curHello.p256_pub || '';
         const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
         const peerKey = await crypto.subtle.importKey('raw', b64d(curHello.p256_pub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
         const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, kp.privateKey, 256);
@@ -940,6 +942,7 @@
           ws.send(JSON.stringify({ type: 'hello_req' }));
         };
         ws.onclose = () => {
+          lastAcceptedPeerPub = '';
           if (activeRange) {
             activeRange.reply(null, 'connection dropped');
             activeRange = null;
@@ -979,6 +982,11 @@
                 }
                 hello = msg;
                 if (accepted) {
+                  // Ignore duplicate hello from the same sender handshake (e.g. peer_joined + hello_req)
+                  // so we never overwrite aesKey mid-flight!
+                  if (hello.p256_pub && hello.p256_pub === lastAcceptedPeerPub && aesKey) {
+                    return;
+                  }
                   await sendAccept(hello, mode === 'preview-stream' ? 'stream' : '');
                   return;
                 }
@@ -1184,7 +1192,8 @@
             }
           }).catch((e) => {
             cancelled = true;
-            setStatus('Error: ' + e.message, 'err');
+            const errMsg = (e && (e.message || e.name)) ? `${e.name || 'Error'}${e.message ? ': ' + e.message : ''}` : String(e);
+            setStatus('Error: ' + errMsg, 'err');
             if (fileWritable) fileWritable.abort().catch(() => {});
             try { ws.close(); } catch {}
             btn.disabled = false;

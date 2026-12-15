@@ -769,6 +769,7 @@ func runSecretSend(ctx context.Context, opts p2pSecretSendOpts) error {
 
 		if !opts.Live {
 			// One-shot burn-after-read: wait for receiver "done" ACK
+			gotDone := false
 			_ = ws.SetReadDeadline(time.Now().Add(30 * time.Second))
 			for {
 				mt, raw, rerr := ws.ReadMessage()
@@ -776,21 +777,34 @@ func runSecretSend(ctx context.Context, opts p2pSecretSendOpts) error {
 					break
 				}
 				if mt == websocket.TextMessage && strings.Contains(string(raw), `"done"`) {
+					gotDone = true
 					break
 				}
+			}
+			if ctx.Err() != nil {
+				cleanup()
+				return ctx.Err()
 			}
 			if !opts.KeepOpen {
 				_ = sendWS(websocket.TextMessage, []byte(`{"type":"close_room"}`))
 				cleanup()
 				if globalJSON {
-					return printJSON(map[string]any{"ok": true, "burned": true, "rev": initRev, "crypto": cryptoLabel})
+					return printJSON(map[string]any{"ok": gotDone, "burned": true, "rev": initRev, "crypto": cryptoLabel})
 				}
-				fmt.Printf("  %s Delivered %s (%s) · burned room & wiped RAM · %s\n", cGreen("✓"), cBold(opts.Name), maskedSummary(opts.Name, initText), cDim(cryptoLabel))
+				if gotDone {
+					fmt.Printf("  %s Delivered %s (%s) · burned room & wiped RAM · %s\n", cGreen("✓"), cBold(opts.Name), maskedSummary(opts.Name, initText), cDim(cryptoLabel))
+				} else {
+					fmt.Printf("  %s Peer closed before ACK (%s) · burned room & wiped RAM\n", cYellow("!"), cBold(opts.Name))
+				}
 				return nil
 			}
 			cleanup()
 			if !globalQuiet && !globalJSON {
-				fmt.Printf("  %s Delivered %s · room staying open (--keep-open) · %s\n", cGreen("✓"), cBold(opts.Name), cDim(cryptoLabel))
+				if gotDone {
+					fmt.Printf("  %s Delivered %s · room staying open (--keep-open) · %s\n", cGreen("✓"), cBold(opts.Name), cDim(cryptoLabel))
+				} else {
+					fmt.Printf("  %s Peer disconnected — room staying open (--keep-open)\n", cDim("↻"))
+				}
 			}
 			attempts = 0
 			continue
