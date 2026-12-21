@@ -14,6 +14,7 @@ pub fn render(
     cx: &mut Context<PockApp>,
 ) -> Div {
     let theme = cx.theme().clone();
+    let is_phone = f32::from(window.viewport_size().width) < 600.;
     let is_admin = app
         .me
         .as_ref()
@@ -24,8 +25,8 @@ pub fn render(
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(6.))
-        .pb(px(14.))
+        .gap(px(if is_phone { 5. } else { 6. }))
+        .pb(px(if is_phone { 10. } else { 14. }))
         .border_b_1()
         .border_color(theme.border_subtle)
         .children(tabs.iter().enumerate().map(|(idx, &tab)| {
@@ -34,9 +35,9 @@ pub fn render(
                 .id(("settings-tab-pill", idx))
                 .flex()
                 .items_center()
-                .gap(px(7.))
-                .px(px(12.))
-                .py(px(7.))
+                .gap(px(if is_phone { 5. } else { 7. }))
+                .px(px(if is_phone { 9. } else { 12. }))
+                .py(px(if is_phone { 6. } else { 7. }))
                 .rounded(theme.radii.md)
                 .cursor_pointer()
                 .whitespace_nowrap()
@@ -48,10 +49,12 @@ pub fn render(
                 })
                 .bg(if active {
                     theme.accent_surface
+                } else if is_phone {
+                    theme.bg_surface
                 } else {
                     gpui::transparent_black()
                 })
-                .text_size(px(13.))
+                .text_size(px(if is_phone { 12. } else { 13. }))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -75,7 +78,7 @@ pub fn render(
                 }))
                 .child(icon(
                     tab.icon(),
-                    14.,
+                    if is_phone { 13. } else { 14. },
                     if active { theme.accent } else { theme.text_muted },
                 ))
                 .child(tab.label())
@@ -84,7 +87,7 @@ pub fn render(
     let header = div()
         .flex()
         .flex_col()
-        .gap(px(14.))
+        .gap(px(if is_phone { 10. } else { 14. }))
         .child(
             div()
                 .flex()
@@ -92,17 +95,19 @@ pub fn render(
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(theme.ty.display)
+                        .text_size(if is_phone { px(20.) } else { theme.ty.display })
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child("Settings"),
                 )
-                .child(
-                    div()
-                        .text_size(theme.ty.body)
-                        .text_color(theme.text_secondary)
-                        .child("Manage your account, appearance, disk mounts, federation, personal tokens, and workspace administration."),
-                ),
+                .when(!is_phone, |d| {
+                    d.child(
+                        div()
+                            .text_size(theme.ty.body)
+                            .text_color(theme.text_secondary)
+                            .child("Manage your account, appearance, disk mounts, federation, personal tokens, and workspace administration."),
+                    )
+                }),
         )
         .child(tab_bar);
 

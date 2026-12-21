@@ -166,10 +166,10 @@ impl RenderOnce for FileRow {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.))
+            .gap(px(if self.compact { 10. } else { 12. }))
             .w_full()
-            .h(px(58.))
-            .px(px(14.))
+            .h(px(if self.compact { 64. } else { 58. }))
+            .px(px(if self.compact { 12. } else { 14. }))
             .when(!self.flush, |d| {
                 d.rounded(theme.radii.md)
                     .border_1()

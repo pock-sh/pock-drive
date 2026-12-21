@@ -9,9 +9,11 @@ pub fn render_collection(
     title: &'static str,
     subtitle: &'static str,
     items: &[DriveNode],
+    window: &mut Window,
     cx: &mut Context<PockApp>,
 ) -> Div {
     let theme = cx.theme().clone();
+    let is_phone = f32::from(window.viewport_size().width) < 600.;
     let list = if items.is_empty() {
         div().child(EmptyState::new(
             IconName::Folder,
@@ -31,6 +33,7 @@ pub fn render_collection(
             rows.push(
                 FileRow::new(node_to_meta(node))
                     .flush(true)
+                    .compact(is_phone)
                     .selected(app.selected_node_id.as_deref() == Some(node.id.as_str()))
                     .on_select(cx.listener(move |this, _, _, cx| {
                         if n_sel.is_folder() {

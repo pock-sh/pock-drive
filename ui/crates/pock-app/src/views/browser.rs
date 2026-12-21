@@ -66,28 +66,24 @@ pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>)
     };
     let scoped_actions = app.scoped_actions_for_folder(&current_id);
 
-    // Single unified slim folder chrome: breadcrumbs + inline count + pin on the left,
-    // scoped plugin actions + New folder + view switcher on the right. No bulky dropzone.
+    // Single unified slim folder chrome on desktop; clean 2-row header + toolbar on phone.
     let folder_bar = div()
         .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(10.))
-        .min_h(px(36.))
+        .when(is_phone, |d| d.flex_col().items_stretch().gap(px(8.)))
+        .when(!is_phone, |d| d.flex_wrap().items_center().justify_between().gap(px(10.)).min_h(px(36.)))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
                 .min_w_0()
-                .flex_1()
+                .when(!is_phone, |d| d.flex_1())
                 .when(can_go_up, |d| {
                     let pid = parent_id.clone().unwrap_or_default();
                     d.child(
                         Button::new("drive-up", "←")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Xs)
+                            .variant(if is_phone { ButtonVariant::Soft } else { ButtonVariant::Ghost })
+                            .size(if is_phone { ButtonSize::Sm } else { ButtonSize::Xs })
                             .tooltip("Up to parent folder")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_folder(pid.clone(), TransitionKind::Back, cx);
@@ -104,6 +100,7 @@ pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>)
                         .flex()
                         .items_center()
                         .gap(px(3.))
+                        .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .children(visible_crumbs.into_iter().enumerate().map(|(vis_i, (ci, (cid, label)))| {
@@ -114,6 +111,7 @@ pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>)
                                 .flex()
                                 .items_center()
                                 .gap(px(3.))
+                                .min_w_0()
                                 .when(ci > 0, |d| {
                                     d.child(icon(IconName::ChevronRight, 11., theme.text_muted))
                                 })
@@ -127,9 +125,16 @@ pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>)
                                         .py(px(2.))
                                         .rounded(theme.radii.sm)
                                         .cursor_pointer()
+                                        .min_w_0()
                                         .when(is_last, |d| d.font_family(theme.font_display))
                                         .text_size(if is_last {
-                                            if theme.config.font_pairing == FontPairing::Editorial { px(22.) } else { px(18.5) }
+                                            if is_phone {
+                                                px(17.5)
+                                            } else if theme.config.font_pairing == FontPairing::Editorial {
+                                                px(22.)
+                                            } else {
+                                                px(18.5)
+                                            }
                                         } else {
                                             px(13.)
                                         })
@@ -157,7 +162,7 @@ pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>)
                                         .when(ci == 0, |d| {
                                             d.child(icon(IconName::PockLogo, 14., theme.accent))
                                         })
-                                        .child(label),
+                                        .child(div().truncate().child(label)),
                                 )
                         }))
                 })
@@ -173,6 +178,7 @@ pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>)
                         .font_family(theme.font_mono)
                         .text_size(px(11.))
                         .text_color(theme.text_muted)
+                        .flex_none()
                         .child(format!("{}", items.len())),
                 )
                 .when_some(cur_pin_node, |d, pnode| {
@@ -200,6 +206,7 @@ pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>)
                 .flex()
                 .flex_wrap()
                 .items_center()
+                .when(is_phone, |d| d.justify_between())
                 .gap(px(6.))
                 .flex_none()
                 .children(scoped_actions.into_iter().enumerate().map(|(ai, act)| {

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -358,6 +359,7 @@ var nodeVecCacheMu sync.RWMutex
 var nodeVecCaches = map[string][]nodeVecMemItem{}
 var visualQueryCacheMu sync.RWMutex
 var visualQueryCache = map[string][]float32{}
+var visualEmbedUnhealthyUntil atomic.Int64
 
 func invalidateAllVectorCaches() {
 	invalidateHostEmbCache()
@@ -733,8 +735,12 @@ func (s *Service) cachedVisualQueryEmbed(ctx context.Context, q string) []float3
 	}
 	visualQueryCacheMu.RUnlock()
 
+	if time.Now().UnixNano() < visualEmbedUnhealthyUntil.Load() {
+		return nil
+	}
+
 	body, _ := json.Marshal(map[string]string{"text": q})
-	qctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	qctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(qctx, http.MethodPost, mlServerBaseURL()+"/embed/visual_query", bytes.NewReader(body))
 	if err != nil {
@@ -743,12 +749,19 @@ func (s *Service) cachedVisualQueryEmbed(ctx context.Context, q string) []float3
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := extQuickHTTP.Do(req)
 	if err != nil {
+		if ctx.Err() == nil {
+			visualEmbedUnhealthyUntil.Store(time.Now().Add(20 * time.Second).UnixNano())
+		}
 		return nil
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		if resp.StatusCode >= 500 {
+			visualEmbedUnhealthyUntil.Store(time.Now().Add(20 * time.Second).UnixNano())
+		}
 		return nil
 	}
+	visualEmbedUnhealthyUntil.Store(0)
 	var out struct {
 		Embedding []float32 `json:"embedding"`
 	}

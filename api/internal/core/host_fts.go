@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +24,22 @@ import (
 )
 
 const hostFTSMaxContentBytes = 64 * 1024
+
+var (
+	hostEmbedUnhealthyUntil atomic.Int64 // unix nanos until which interactive embed queries fail-fast
+	hostSearchActiveCount   atomic.Int32 // >0 while interactive search is active so background indexing yields
+)
+
+func shouldSkipHostDir(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "node_modules", "@eaDir", "__pycache__", "venv", ".venv", "target":
+		return true
+	}
+	return false
+}
 
 
 type hostEmbMemItem struct {
@@ -271,20 +288,27 @@ func (s *Service) RunHostMountIndexer(ctx context.Context, log *slog.Logger) {
 	case <-time.After(2 * time.Second):
 	}
 
-	ticker := time.NewTicker(15 * time.Minute)
+	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
 
+	const fullWalkInterval = 60 * time.Minute
+	var lastFullWalk time.Time
+
 	for {
-		// Pass 1: fast priority pass over explicitly tagged subtrees (e.g. shanties) so
+		// Pass 1: fast incremental priority pass over explicitly tagged subtrees (e.g. shanties) so
 		// curated collections are content-indexed & embedded within seconds of boot.
 		s.indexTaggedHostSubtreesOnce(ctx, log)
 		if s.Embed != nil && s.Embed.Enabled() {
 			s.embedHostMountDocsOnce(ctx, log)
 		}
-		// Pass 2: full incremental walk across all host mounts.
-		s.indexAllHostMountsOnce(ctx, log)
-		if s.Embed != nil && s.Embed.Enabled() {
-			s.embedHostMountDocsOnce(ctx, log)
+		// Pass 2: full incremental walk across all host mounts on boot and hourly thereafter
+		// so huge static archives (e.g. hundreds of thousands of world files) do not thrash disk every 10m.
+		if lastFullWalk.IsZero() || time.Since(lastFullWalk) >= fullWalkInterval {
+			s.indexAllHostMountsOnce(ctx, log)
+			lastFullWalk = time.Now()
+			if s.Embed != nil && s.Embed.Enabled() {
+				s.embedHostMountDocsOnce(ctx, log)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -307,9 +331,41 @@ type hostIndexRow struct {
 
 func (s *Service) indexHostSubtree(ctx context.Context, m *hostMount, subRel string) int {
 	root := m.RootPath
-	if subRel != "" {
-		root = filepath.Join(m.RootPath, filepath.FromSlash(subRel))
+	cleanSub := strings.Trim(filepath.ToSlash(subRel), "/")
+	if cleanSub != "" {
+		root = filepath.Join(m.RootPath, filepath.FromSlash(cleanSub))
 	}
+	type prevMeta struct {
+		mtime   int64
+		size    int64
+		hasText bool
+	}
+	existing := map[string]prevMeta{}
+	var qRows interface {
+		Next() bool
+		Scan(...any) error
+		Close()
+	}
+	var qErr error
+	if cleanSub == "" {
+		qRows, qErr = s.DB.Query(ctx, `SELECT rel_path, mtime_unix, size, length(content) > 0 FROM host_mount_index WHERE mount = $1`, m.Name)
+	} else {
+		lo := cleanSub + "/"
+		hi := cleanSub + "0" // '/' (0x2f) + 1 = '0' (0x30) for index-backed prefix range scan
+		qRows, qErr = s.DB.Query(ctx, `SELECT rel_path, mtime_unix, size, length(content) > 0 FROM host_mount_index WHERE mount = $1 AND (rel_path = $2 OR (rel_path >= $3 AND rel_path < $4))`, m.Name, cleanSub, lo, hi)
+	}
+	if qErr == nil && qRows != nil {
+		for qRows.Next() {
+			var r string
+			var mt, sz int64
+			var ht bool
+			if qRows.Scan(&r, &mt, &sz, &ht) == nil {
+				existing[r] = prevMeta{mtime: mt, size: sz, hasText: ht}
+			}
+		}
+		qRows.Close()
+	}
+
 	batch := make([]hostIndexRow, 0, 200)
 	total := 0
 	flush := func() {
@@ -342,7 +398,7 @@ func (s *Service) indexHostSubtree(ctx context.Context, m *hostMount, subRel str
 			return nil
 		}
 		name := d.Name()
-		if strings.HasPrefix(name, ".") || name == "node_modules" || name == "@eaDir" {
+		if shouldSkipHostDir(name) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -366,8 +422,12 @@ func (s *Service) indexHostSubtree(ctx context.Context, m *hostMount, subRel str
 			mimeStr = ""
 			sz = 0
 		}
+		wantText := kind == "file" && isHostTextExt(name)
+		if prev, ok := existing[rel]; ok && prev.mtime == mt && prev.size == sz && (!wantText || prev.hasText || sz == 0) {
+			return nil
+		}
 		content := ""
-		if kind == "file" && isHostTextExt(name) {
+		if wantText {
 			content = readHostTextContent(p, sz)
 		}
 		batch = append(batch, hostIndexRow{
@@ -480,7 +540,7 @@ func (s *Service) indexAllHostMountsOnce(ctx context.Context, log *slog.Logger) 
 				return nil
 			}
 			name := d.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "@eaDir" {
+			if shouldSkipHostDir(name) {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -580,10 +640,18 @@ func (s *Service) embedHostMountDocsOnce(ctx context.Context, log *slog.Logger) 
 	start := time.Now()
 	log.Info("host-embed starting EmbeddingGemma pass", "docs", len(pending), "model", model)
 	embedded := 0
-	const batchSize = 4
+	const batchSize = 2
 	for i := 0; i < len(pending); i += batchSize {
 		if ctx.Err() != nil {
 			return
+		}
+		// Yield briefly to interactive user searches so single-worker gemma_server doesn't return 429.
+		for waitTry := 0; waitTry < 15 && hostSearchActiveCount.Load() > 0; waitTry++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(300 * time.Millisecond):
+			}
 		}
 		end := i + batchSize
 		if end > len(pending) {
@@ -627,11 +695,15 @@ func (s *Service) embedHostMountDocsOnce(ctx context.Context, log *slog.Logger) 
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(60 * time.Millisecond):
+		case <-time.After(120 * time.Millisecond):
 		}
 		if embedded%40 == 0 || end == len(pending) {
+			invalidateAllVectorCaches()
 			log.Info("host-embed progress", "embedded", embedded, "total", len(pending), "elapsed_ms", time.Since(start).Milliseconds())
 		}
+	}
+	if embedded > 0 {
+		invalidateAllVectorCaches()
 	}
 }
 
@@ -893,12 +965,21 @@ func (s *Service) cachedEmbedQuery(ctx context.Context, q string) []float32 {
 	}
 	hostQueryVecMu.RUnlock()
 
-	ectx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	// Fast-fail circuit breaker if embedder was recently unreachable (prevents multi-second stalls).
+	if time.Now().UnixNano() < hostEmbedUnhealthyUntil.Load() {
+		return nil
+	}
+
+	ectx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	vec, err := s.Embed.EmbedQuery(ectx, q)
 	if err != nil || len(vec) != 768 {
+		if err != nil && !strings.Contains(err.Error(), "429") && ctx.Err() == nil {
+			hostEmbedUnhealthyUntil.Store(time.Now().Add(20 * time.Second).UnixNano())
+		}
 		return nil
 	}
+	hostEmbedUnhealthyUntil.Store(0)
 	hostQueryVecMu.Lock()
 	if len(hostQueryVecCache) > 256 {
 		hostQueryVecCache = map[string][]float32{}
@@ -1459,66 +1540,78 @@ func (s *Service) hostSearchHybrid(ctx context.Context, a Actor, in SearchIn, al
 			runFTS(strings.Join(contentParts, " OR "), "partial", 0.36)
 		}
 
-		// Direct substring name/path pass on meaningful words (catches filenames/folders with punctuation)
-		if scopeConds, scopeArgs, okScope := buildScopeConds("idx", 1); okScope {
-			likeConds := make([]string, 0, len(words))
-			for _, w := range words {
-				clean := strings.ReplaceAll(strings.ReplaceAll(w, "%", ""), "_", "")
-				if clean == "" {
-					continue
-				}
-				scopeArgs = append(scopeArgs, "%"+clean+"%")
-				ph := fmt.Sprintf("$%d", len(scopeArgs))
-				likeConds = append(likeConds, "(lower(idx.name) LIKE "+ph+" OR lower(idx.rel_path) LIKE "+ph+")")
-			}
-			if len(likeConds) > 0 {
-				allConds := append(scopeConds, likeConds...)
-				scopeArgs = append(scopeArgs, limit*2)
-				limPh := fmt.Sprintf("$%d", len(scopeArgs))
-				rows, err := s.DB.Query(ctx, `
-					SELECT idx.mount, idx.rel_path, idx.name, idx.kind, idx.size, idx.mtime_unix, idx.mime, substr(idx.content, 1, 1200)
-					FROM host_mount_index idx
-					WHERE `+strings.Join(allConds, " AND ")+`
-					ORDER BY (idx.kind = 'folder') DESC, length(idx.name) ASC
-					LIMIT `+limPh, scopeArgs...)
-				if err == nil {
-					var direct []candidate
-					for rows.Next() {
-						var c candidate
-						if rows.Scan(&c.mount, &c.rel, &c.name, &c.kind, &c.size, &c.mtime, &c.mime, &c.content) == nil {
-							direct = append(direct, c)
-						}
+		// Fast FTS5 column-scoped filename/path pass (<3ms via inverted index instead of 850k-row full-table LIKE scan!).
+		if len(contentParts) > 0 {
+			runFTS("{name rel_path} : "+strings.Join(contentParts, " "), "and", 2.2)
+		}
+
+		// Substring name/path LIKE fallback ONLY when scoped to a subfolder and FTS5 returned 0 hits
+		// (uses the UNIQUE(mount, rel_path) B-tree prefix scan; never full-scans 850k rows!).
+		if len(cands) == 0 && startPrefix != "" {
+			if scopeConds, scopeArgs, okScope := buildScopeConds("idx", 1); okScope {
+				likeConds := make([]string, 0, len(words))
+				for _, w := range words {
+					clean := strings.ReplaceAll(strings.ReplaceAll(w, "%", ""), "_", "")
+					if clean == "" {
+						continue
 					}
-					rows.Close()
-					for rank, c := range direct {
-						m, ok := allowedMounts[c.mount]
-						if !ok {
-							continue
+					scopeArgs = append(scopeArgs, "%"+clean+"%")
+					ph := fmt.Sprintf("$%d", len(scopeArgs))
+					likeConds = append(likeConds, "(lower(idx.name) LIKE "+ph+" OR lower(idx.rel_path) LIKE "+ph+")")
+				}
+				if len(likeConds) > 0 {
+					allConds := append(scopeConds, likeConds...)
+					scopeArgs = append(scopeArgs, limit*2)
+					limPh := fmt.Sprintf("$%d", len(scopeArgs))
+					rows, err := s.DB.Query(ctx, `
+						SELECT idx.mount, idx.rel_path, idx.name, idx.kind, idx.size, idx.mtime_unix, idx.mime, substr(idx.content, 1, 1200)
+						FROM host_mount_index idx
+						WHERE `+strings.Join(allConds, " AND ")+`
+						ORDER BY (idx.kind = 'folder') DESC, length(idx.name) ASC
+						LIMIT `+limPh, scopeArgs...)
+					if err == nil {
+						var direct []candidate
+						for rows.Next() {
+							var c candidate
+							if rows.Scan(&c.mount, &c.rel, &c.name, &c.kind, &c.size, &c.mtime, &c.mime, &c.content) == nil {
+								direct = append(direct, c)
+							}
 						}
-						eff := hostEffectiveTagsFromMap(m, c.rel, allTags[c.mount])
-						if !hostTagsMatchFilters(eff, in.Tags) {
-							continue
+						rows.Close()
+						for rank, c := range direct {
+							m, ok := allowedMounts[c.mount]
+							if !ok {
+								continue
+							}
+							eff := hostEffectiveTagsFromMap(m, c.rel, allTags[c.mount])
+							if !hostTagsMatchFilters(eff, in.Tags) {
+								continue
+							}
+							if !pq.matchesFilters(c.name, c.rel, c.kind, c.mime, c.content) {
+								continue
+							}
+							ex := addCand(c)
+							ex.hasName = true
+							ex.hasAllWords = true
+							ex.score += 0.34 + (0.04 / float64(10+rank+1))
 						}
-						if !pq.matchesFilters(c.name, c.rel, c.kind, c.mime, c.content) {
-							continue
-						}
-						ex := addCand(c)
-						ex.hasName = true
-						ex.hasAllWords = true
-						ex.score += 0.34 + (0.04 / float64(10+rank+1))
 					}
 				}
 			}
 		}
 
-		// TIER 4: Typo-tolerant Fuzzy Fallback (when exact FTS & filename LIKE returned 0 matches!)
+		// TIER 4: Typo-tolerant Fuzzy Fallback (when exact FTS returned 0 matches!)
+		// Avoid scanning hundreds of thousands of static Minecraft archive rows when unscoped.
 		if len(cands) == 0 && len(words) > 0 {
 			if scopeConds, scopeArgs, okScope := buildScopeConds("idx", 1); okScope {
+				if startPrefix == "" {
+					scopeConds = append(scopeConds, "idx.rel_path NOT LIKE 'minecraft/%'", "(idx.kind = 'folder' OR length(idx.content) > 0)")
+				}
 				whereSQL := ""
 				if len(scopeConds) > 0 {
 					whereSQL = "WHERE " + strings.Join(scopeConds, " AND ")
 				}
-				scopeArgs = append(scopeArgs, 4000)
+				scopeArgs = append(scopeArgs, 1500)
 				limPh := fmt.Sprintf("$%d", len(scopeArgs))
 				rows, err := s.DB.Query(ctx, `
 					SELECT idx.mount, idx.rel_path, idx.name, idx.kind, idx.size, idx.mtime_unix, idx.mime, substr(idx.content, 1, 800)
@@ -1582,6 +1675,8 @@ func (s *Service) hostSearchHybrid(ctx context.Context, a Actor, in SearchIn, al
 
 	usedSemantic := false
 	if len(words) > 0 && !in.Quick && in.Mode != "exact" {
+		hostSearchActiveCount.Add(1)
+		defer hostSearchActiveCount.Add(-1)
 		var wg sync.WaitGroup
 		var qTextVec, qVisVec []float32
 		if s.Embed != nil && s.Embed.Enabled() {

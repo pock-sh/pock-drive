@@ -3592,12 +3592,35 @@ impl PockApp {
         };
         self.search_busy = true;
         cx.notify();
-        let mode_str = match self.search_mode {
+        let mode = self.search_mode;
+        let mode_str = match mode {
             1 => "exact",
             2 => "semantic",
             _ => "hybrid",
         };
         let api = self.api.clone();
+
+        // Phase 1 (Hybrid mode): fire instant exact FTS5 search (<30ms) so results appear immediately
+        // while Phase 2 runs EmbeddingGemma 2 semantic & visual ranking in parallel.
+        if mode == 0 && !q.is_empty() {
+            let api_q = api.clone();
+            let q_fast = full_q.clone();
+            cx.spawn(async move |weak, cx| {
+                if let Ok(r) = api_q.search_quick(&q_fast, None).await {
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.search_page_gen != seq || !this.search_busy {
+                            return;
+                        }
+                        if !r.items.is_empty() {
+                            this.search_hits = r.items;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+
         cx.spawn(async move |weak, cx| {
             let res = api.search_mode(&full_q, None, mode_str).await;
             let _ = weak.update(cx, |this, cx| {
@@ -10531,6 +10554,7 @@ impl PockApp {
         let vw = f32::from(window.viewport_size().width);
         let is_mobile = vw < 860.;
         let is_phone = vw < 600.;
+        let on_search_route = matches!(self.route, Route::Search { .. });
 
         let has_left_sidebar = !is_mobile
             && matches!(theme.config.shell_layout, ShellLayout::Classic | ShellLayout::ArcFrame);
@@ -10542,7 +10566,7 @@ impl PockApp {
             .items_center()
             .justify_between()
             .gap(px(8.))
-            .h(px(if is_phone { 52. } else { 44. }))
+            .h(px(if is_phone { 54. } else { 44. }))
             .pl(px(if mac_tl_in_topbar { 82. } else if is_phone { 10. } else { 20. }))
             .pr(px(if is_phone { 10. } else if is_native_tb { 12. } else { 20. }))
             .border_b_1()
@@ -10575,49 +10599,76 @@ impl PockApp {
                                 })),
                         )
                     })
-                    .child(
-                        div()
-                            .id("app-toolbox-pill")
-                            .opacity((1.0 - self.palette_anim.value(cx) * 2.5).clamp(0.0, 1.0))
-                            .tooltip_show_delay(PROLONGED_HOVER_DELAY)
-                            .tooltip(Tooltip::with_shortcut("Open Command Center", ["⌘", "K"]))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .flex_1()
-                            .min_w_0()
-                            .when(!is_phone, |d| d.max_w(px(340.)))
-                            .h(px(if is_phone { 36. } else { 28. }))
-                            .px(px(if is_phone { 11. } else { 9. }))
-                            .rounded(theme.radii.sm)
-                            .rounded_smoothing_ios()
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .cursor_pointer()
-                            .hover(|st| st.border_color(theme.accent_border))
-                            .on_click(cx.listener(|this, _, w, cx| this.open_palette(w, cx)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.))
-                                    .min_w_0()
-                                    .child(icon(IconName::Search, if is_phone { 14.5 } else { 12.5 }, theme.text_muted))
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(if is_phone { 13.5 } else { 12. }))
-                                            .text_color(theme.text_muted)
-                                            .child(if is_phone {
-                                                "Search files & commands…"
-                                            } else {
-                                                "Search or run command…"
-                                            }),
-                                    ),
-                            )
-                            .when(!is_phone, |d| d.child(Kbd::chord(["⌘", "K"]))),
-                    ),
+                    .when(is_phone && on_search_route, |d| {
+                        // Avoid duplicate search inputs on phone when already on the Search route
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .min_w_0()
+                                .child(icon(IconName::PockLogo, 17., theme.accent))
+                                .child(
+                                    div()
+                                        .font_family(theme.font_display)
+                                        .text_size(px(16.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(theme.text_primary)
+                                        .child("Search"),
+                                ),
+                        )
+                    })
+                    .when(!(is_phone && on_search_route), |d| {
+                        d.child(
+                            div()
+                                .id("app-toolbox-pill")
+                                .opacity((1.0 - self.palette_anim.value(cx) * 2.5).clamp(0.0, 1.0))
+                                .tooltip_show_delay(PROLONGED_HOVER_DELAY)
+                                .tooltip(Tooltip::with_shortcut("Open Command Center", ["⌘", "K"]))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .flex_1()
+                                .min_w_0()
+                                .when(!is_phone, |d| d.max_w(px(340.)))
+                                .h(px(if is_phone { 38. } else { 28. }))
+                                .px(px(if is_phone { 12. } else { 9. }))
+                                .rounded(if is_phone { theme.radii.pill } else { theme.radii.sm })
+                                .rounded_smoothing_ios()
+                                .bg(theme.bg_surface)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .cursor_pointer()
+                                .hover(|st| st.border_color(theme.accent_border))
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    if is_phone {
+                                        this.navigate(Route::Search { query: String::new(), tag: None }, cx);
+                                    } else {
+                                        this.open_palette(w, cx);
+                                    }
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .min_w_0()
+                                        .child(icon(IconName::Search, if is_phone { 14.5 } else { 12.5 }, theme.text_muted))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(if is_phone { 13.5 } else { 12. }))
+                                                .text_color(theme.text_muted)
+                                                .child(if is_phone {
+                                                    "Search Drive…"
+                                                } else {
+                                                    "Search or run command…"
+                                                }),
+                                        ),
+                                )
+                                .when(!is_phone, |d| d.child(Kbd::chord(["⌘", "K"]))),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -10663,30 +10714,23 @@ impl PockApp {
                 .gap(px(3.))
                 .cursor_pointer()
                 .relative()
-                .when(active, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left(px(12.))
-                            .right(px(12.))
-                            .h(px(2.))
-                            .bg(theme.accent),
-                    )
-                })
                 .child(
                     div()
                         .relative()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(ic, 17.5, if active { theme.accent } else { theme.text_muted }))
+                        .px(px(14.))
+                        .py(px(4.))
+                        .rounded(theme.radii.pill)
+                        .when(active, |d| d.bg(theme.accent_soft))
+                        .child(icon(ic, 18., if active { theme.accent } else { theme.text_muted }))
                         .when(badge_dot, |d| {
                             d.child(
                                 div()
                                     .absolute()
-                                    .top(px(-2.))
-                                    .right(px(-4.))
+                                    .top(px(2.))
+                                    .right(px(8.))
                                     .size(px(7.))
                                     .rounded_full()
                                     .bg(theme.accent),
@@ -10695,8 +10739,8 @@ impl PockApp {
                 )
                 .child(
                     div()
-                        .font_family(theme.font_mono)
-                        .text_size(px(10.))
+                        .font_family(theme.font_family)
+                        .text_size(px(10.5))
                         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                         .text_color(if active { theme.text_primary } else { theme.text_muted })
                         .child(lbl),
@@ -10706,9 +10750,10 @@ impl PockApp {
         div()
             .id("mobile-bottom-nav")
             .flex_none()
-            .h(px(56.))
+            .h(px(62.))
+            .pb(px(4.))
             .w_full()
-            .px(px(4.))
+            .px(px(6.))
             .flex()
             .items_center()
             .justify_around()
@@ -10731,7 +10776,7 @@ impl PockApp {
                     })),
             )
             .child(
-                nav_item("mob-nav-transfers", "Transfers", IconName::Upload, is_transfers, has_active_transfers)
+                nav_item("mob-nav-transfers", "Uploads", IconName::Upload, is_transfers, has_active_transfers)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.mobile_sidebar_open = false;
                         this.navigate(Route::Transfers, cx);
@@ -12856,6 +12901,7 @@ impl Render for PockApp {
                 "Recent",
                 "Files you recently uploaded, opened, or modified.",
                 &self.recent_items.clone(),
+                window,
                 cx,
             ),
             Route::Shared => views::collections::render_collection(
@@ -12863,6 +12909,7 @@ impl Render for PockApp {
                 "Shared with me",
                 "Folders and files shared with you directly or via team access.",
                 &self.shared_items.clone(),
+                window,
                 cx,
             ),
             Route::Trash => views::collections::render_trash(self, cx),

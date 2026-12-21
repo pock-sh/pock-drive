@@ -240,8 +240,10 @@ pub fn highlight_terms(text: &str, query: &str, find_q: &str, theme: &Theme) -> 
     (StyledText::new(text.to_string()).with_highlights(highlights), q_matched)
 }
 
-pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>) -> Div {
+pub fn render(app: &mut PockApp, window: &mut Window, cx: &mut Context<PockApp>) -> Div {
     let theme = cx.theme().clone();
+    let vw = f32::from(window.viewport_size().width);
+    let is_phone = vw < 600.;
     let active_query = app.search_input.read(cx).as_str().trim().to_string();
     let find_q = if app.find_open {
         app.find_input.read(cx).as_str().trim().to_string()
@@ -262,7 +264,7 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
     let bar = div()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(if is_phone { 8. } else { 10. }))
         .child(
             div()
                 .flex_1()
@@ -274,12 +276,35 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
                 }))
                 .child(
                     Input::new("search-page-input", app.search_input.downgrade())
-                        .placeholder("Search filenames, lyrics, documents, or tags (Enter to search)...")
+                        .placeholder(if is_phone {
+                            "Search files, lyrics, docs…"
+                        } else {
+                            "Search filenames, lyrics, documents, or tags (Enter to search)..."
+                        })
                         .leading_icon(IconName::Search)
                         .size(InputSize::Lg),
                 ),
         )
-        .child(
+        .when(is_phone && !active_query.is_empty(), |d| {
+            d.child(
+                Button::icon_only("search-clear-mob", IconName::X)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Md)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_input.update(cx, |s, cx| s.emplace("", cx));
+                        this.run_search(cx);
+                    })),
+            )
+        })
+        .child(if is_phone {
+            Button::icon_only("search-go", IconName::Search)
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Lg)
+                .loading(app.search_busy, 0.)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.run_search(cx);
+                }))
+        } else {
             Button::new("search-go", if app.search_busy { "Searching..." } else { "Search" })
                 .variant(ButtonVariant::Primary)
                 .size(ButtonSize::Lg)
@@ -287,50 +312,66 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
                 .loading(app.search_busy, 0.)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.run_search(cx);
-                })),
-        );
+                }))
+        });
+
+    let mode_tabs: [(u8, &str); 3] = if is_phone {
+        [(0, "Hybrid"), (1, "Exact"), (2, "AI")]
+    } else {
+        [(0, "Hybrid (Exact + AI)"), (1, "Exact Only"), (2, "Semantic AI")]
+    };
+
+    let segmented_modes = div()
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .p(px(3.))
+        .when(is_phone, |d| d.w_full())
+        .rounded(theme.radii.md)
+        .rounded_smoothing_ios()
+        .bg(theme.bg_inset)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .children(mode_tabs.into_iter().map(|(m, lbl)| {
+            let active = app.search_mode == m;
+            div()
+                .id(("sr-mode", m as usize))
+                .when(is_phone, |d| d.flex_1())
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(if is_phone { 8. } else { 12. }))
+                .py(px(if is_phone { 7. } else { 5. }))
+                .rounded(theme.radii.sm)
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .bg(if active { theme.accent } else { gpui::transparent_black() })
+                .text_size(px(if is_phone { 12.5 } else { 12. }))
+                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .text_color(if active { theme.accent_fg } else { theme.text_secondary })
+                .hover(|s| {
+                    if active {
+                        s
+                    } else {
+                        s.bg(theme.bg_surface_hover).text_color(theme.text_primary)
+                    }
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.search_mode != m {
+                        this.search_mode = m;
+                        this.run_search(cx);
+                    }
+                }))
+                .child(lbl)
+        }));
 
     let mode_strip = div()
         .flex()
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(10.))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .font_family(theme.font_mono)
-                        .text_size(px(11.))
-                        .text_color(theme.text_muted)
-                        .mr(px(4.))
-                        .child("MODE:"),
-                )
-                .children(
-                    [
-                        (0u8, "Hybrid (Exact first + AI)"),
-                        (1u8, "Exact Only"),
-                        (2u8, "Semantic AI"),
-                    ]
-                    .into_iter()
-                    .map(|(m, lbl)| {
-                        let active = app.search_mode == m;
-                        Button::new(("sr-mode", m as usize), lbl)
-                            .variant(if active { ButtonVariant::Primary } else { ButtonVariant::Secondary })
-                            .size(ButtonSize::Xs)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.search_mode != m {
-                                    this.search_mode = m;
-                                    this.run_search(cx);
-                                }
-                            }))
-                    }),
-                ),
-        )
+        .gap(px(8.))
+        .child(segmented_modes)
         .when_some(app.search_tag.clone(), |d, tag| {
             d.child(
                 div()
@@ -356,7 +397,7 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
         });
 
     let saved_strip = div().when(!app.saved_searches.is_empty(), |d| {
-        d.flex().items_center().flex_wrap().gap(px(8.)).children(
+        d.flex().items_center().flex_wrap().gap(px(6.)).children(
             app.saved_searches.iter().enumerate().map(|(i, ss)| {
                 let q = ss.query.clone();
                 Button::new(("saved-q", i), ss.name.clone())
@@ -373,8 +414,12 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
 
     let results_view: Div = if app.search_busy && app.search_hits.is_empty() {
         div().flex().flex_col().gap(px(12.)).child(
-            ProcessingBanner::new("Searching your Drive...")
-                .detail("Running scoped exact FTS5 + EmbeddingGemma 2 semantic ranking."),
+            ProcessingBanner::new("Searching your Drive…")
+                .detail(if is_phone {
+                    "Matching filenames, full-text & EmbeddingGemma 2."
+                } else {
+                    "Running scoped exact FTS5 + EmbeddingGemma 2 semantic ranking."
+                }),
         )
     } else if app.search_hits.is_empty() {
         div().child(
@@ -388,7 +433,7 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
                 if active_query.is_empty() && app.search_tag.is_none() {
                     "Try a phrase, lyric, or operators like \"exact phrase\", -exclude, ext:mp3, or type:audio."
                 } else if app.search_mode == 1 {
-                    "No exact filename or text matches found. Switch to Hybrid or Semantic AI to broaden results."
+                    "No exact filename or text matches found. Switch to Hybrid or AI to broaden results."
                 } else {
                     "Try a different keyword or remove an active tag filter."
                 },
@@ -401,6 +446,7 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
                 rows.push(divider(cx).into_any_element());
             }
             let kind = file_kind_for(&hit.node);
+            let tint = kind.tint(&theme);
             let primary_title = hit
                 .display_title
                 .as_deref()
@@ -454,190 +500,401 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
             let n_ctx = hit.node.clone();
             let parent_id = hit.node.parent_id.clone();
 
-            rows.push(
-                div()
-                    .id(("sr-page-row", i))
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(14.))
-                    .px(px(16.))
-                    .py(px(13.))
-                    .cursor_pointer()
-                    .when(is_find_active_row, |d| {
-                        d.bg(with_alpha(theme.warning, if theme.is_dark { 0.14 } else { 0.18 }))
-                            .border_l_2()
-                            .border_color(theme.warning)
-                    })
-                    .when(!is_find_active_row && is_find_match_row, |d| {
-                        d.bg(with_alpha(theme.warning, if theme.is_dark { 0.06 } else { 0.09 }))
-                    })
-                    .hover(|st| st.bg(theme.bg_surface_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if n_open.is_folder() {
-                            this.open_folder(n_open.id.clone(), TransitionKind::Forward, cx);
-                        } else {
-                            this.open_file_default(n_open.clone(), cx);
-                        }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                            this.open_context_menu(ev.position, n_ctx.clone(), cx);
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.))
-                            .child(
+            let badge_colors = |is_ex: bool, is_part: bool, is_ai: bool| {
+                if is_ex {
+                    (theme.success_soft, with_alpha(theme.success, 0.35), theme.success)
+                } else if is_part {
+                    (with_alpha(theme.warning, if theme.is_dark { 0.16 } else { 0.12 }), with_alpha(theme.warning, 0.38), theme.warning)
+                } else if is_ai {
+                    (theme.accent_soft, theme.accent_border, theme.accent)
+                } else {
+                    (theme.bg_inset, theme.border_subtle, theme.text_muted)
+                }
+            };
+
+            if is_phone {
+                let subtitle_parts = match (clean_loc.is_empty(), hit.node.is_folder()) {
+                    (false, false) => format!("{} · {}", clean_loc, format_bytes(hit.node.size)),
+                    (false, true) => clean_loc.clone(),
+                    (true, false) => format_bytes(hit.node.size),
+                    (true, true) => "Folder".to_string(),
+                };
+                rows.push(
+                    div()
+                        .id(("sr-page-row", i))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .px(px(13.))
+                        .py(px(12.))
+                        .cursor_pointer()
+                        .when(is_find_active_row, |d| {
+                            d.bg(with_alpha(theme.warning, if theme.is_dark { 0.14 } else { 0.18 }))
+                                .border_l_2()
+                                .border_color(theme.warning)
+                        })
+                        .when(!is_find_active_row && is_find_match_row, |d| {
+                            d.bg(with_alpha(theme.warning, if theme.is_dark { 0.06 } else { 0.09 }))
+                        })
+                        .hover(|st| st.bg(theme.bg_surface_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if n_open.is_folder() {
+                                this.open_folder(n_open.id.clone(), TransitionKind::Forward, cx);
+                            } else {
+                                this.open_file_default(n_open.clone(), cx);
+                            }
+                        }))
+                        // Header row: icon badge + title/location + info button
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .justify_between()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_start()
+                                        .gap(px(10.))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .flex_none()
+                                                .size(px(32.))
+                                                .mt(px(1.))
+                                                .rounded(theme.radii.sm)
+                                                .bg(with_alpha(tint, if theme.is_dark { 0.16 } else { 0.11 }))
+                                                .border_1()
+                                                .border_color(with_alpha(tint, 0.25))
+                                                .child(icon(kind.icon(), 16., tint)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .font_family(theme.font_display)
+                                                        .text_size(px(14.5))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .child(title_styled),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_family(theme.font_mono)
+                                                        .text_size(px(11.))
+                                                        .text_color(theme.text_muted)
+                                                        .truncate()
+                                                        .child(subtitle_parts),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    Button::icon_only(("sr-insp", i), IconName::Info)
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Sm)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.open_inspector(n_insp.clone(), cx);
+                                        })),
+                                ),
+                        )
+                        // Optional snippet
+                        .when_some(snippet_hl, |d, (sn_styled, _)| {
+                            d.child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .flex_wrap()
-                                    .gap(px(8.))
-                                    .child(icon(kind.icon(), 16., if is_exact { theme.success } else { theme.accent }))
-                                    .child(
-                                        div()
-                                            .font_family(theme.font_display)
-                                            .text_size(px(15.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.text_primary)
-                                            .child(title_styled),
-                                    )
-                                    .when_some(meta_chip, |d, chip| {
-                                        d.child(
-                                            div()
-                                                .px(px(6.))
-                                                .py(px(1.5))
-                                                .rounded(px(4.))
-                                                .bg(theme.bg_inset)
-                                                .border_1()
-                                                .border_color(theme.border_subtle)
-                                                .font_family(theme.font_mono)
-                                                .text_size(px(10.5))
-                                                .text_color(theme.text_secondary)
-                                                .child(chip),
-                                        )
-                                    })
-                                    .when(!clean_loc.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .text_color(theme.text_muted)
-                                                .child(clean_loc),
-                                        )
-                                    })
-                                    .when(!hit.node.is_folder(), |d| {
-                                        d.child(
-                                            div()
-                                                .font_family(theme.font_mono)
-                                                .text_size(px(11.))
-                                                .text_color(theme.text_muted)
-                                                .child(format_bytes(hit.node.size)),
-                                        )
-                                    })
-                                    .when(sibling_count > 0, |d| {
-                                        let pid_s = parent_id_sib.clone();
-                                        d.child(
-                                            div()
-                                                .id(("sr-sib", i))
-                                                .px(px(6.))
-                                                .py(px(1.5))
-                                                .rounded(theme.radii.pill)
-                                                .bg(theme.bg_inset)
-                                                .border_1()
-                                                .border_color(theme.border_subtle)
-                                                .font_family(theme.font_mono)
-                                                .text_size(px(10.5))
-                                                .text_color(theme.text_secondary)
-                                                .cursor_pointer()
-                                                .hover(|s| s.border_color(theme.accent).text_color(theme.accent))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    if let Some(pid) = pid_s.clone() {
-                                                        this.open_folder(pid, TransitionKind::Forward, cx);
-                                                    }
-                                                }))
-                                                .child(format!("+{sibling_count} in folder")),
-                                        )
-                                    }),
+                                    .pl(px(42.))
+                                    .text_size(px(12.5))
+                                    .text_color(theme.text_secondary)
+                                    .child(sn_styled),
                             )
-                            .when_some(snippet_hl, |d, (sn_styled, _)| {
-                                d.child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(theme.text_secondary)
-                                        .child(sn_styled),
-                                )
-                            })
-                            .when(show_ai_reason, |d| {
-                                d.child(
-                                    div()
-                                        .font_family(theme.font_mono)
-                                        .text_size(px(10.5))
-                                        .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "↳ Related by concept/meaning to \"{}\" (no literal word match in text)",
-                                            active_query
-                                        )),
-                                )
+                        })
+                        .when(show_ai_reason, |d| {
+                            d.child(
+                                div()
+                                    .pl(px(42.))
+                                    .font_family(theme.font_mono)
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .child(format!("↳ Conceptual match for \"{}\"", active_query)),
+                            )
+                        })
+                        // Compact chips footer row
+                        .child(
+                            div()
+                                .pl(px(42.))
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.))
+                                .when_some(match_badge, |d, b| {
+                                    let (bg_c, brd_c, fg_c) = badge_colors(is_exact, is_partial, is_ai_only);
+                                    d.child(
+                                        div()
+                                            .px(px(7.))
+                                            .py(px(2.))
+                                            .rounded(theme.radii.pill)
+                                            .bg(bg_c)
+                                            .border_1()
+                                            .border_color(brd_c)
+                                            .font_family(theme.font_mono)
+                                            .text_size(px(10.))
+                                            .text_color(fg_c)
+                                            .child(b),
+                                    )
+                                })
+                                .when_some(meta_chip, |d, chip| {
+                                    d.child(
+                                        div()
+                                            .px(px(6.))
+                                            .py(px(1.5))
+                                            .rounded(px(4.))
+                                            .bg(theme.bg_inset)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .font_family(theme.font_mono)
+                                            .text_size(px(10.))
+                                            .text_color(theme.text_secondary)
+                                            .child(chip),
+                                    )
+                                })
+                                .when(sibling_count > 0, |d| {
+                                    let pid_s = parent_id_sib.clone();
+                                    d.child(
+                                        div()
+                                            .id(("sr-sib", i))
+                                            .px(px(7.))
+                                            .py(px(2.))
+                                            .rounded(theme.radii.pill)
+                                            .bg(theme.bg_inset)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .font_family(theme.font_mono)
+                                            .text_size(px(10.))
+                                            .text_color(theme.text_secondary)
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                if let Some(pid) = pid_s.clone() {
+                                                    this.open_folder(pid, TransitionKind::Forward, cx);
+                                                }
+                                            }))
+                                            .child(format!("+{sibling_count} in folder")),
+                                    )
+                                })
+                                .when_some(parent_id, |d, pid| {
+                                    d.child(
+                                        div()
+                                            .id(("sr-open-dir", i))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .px(px(7.))
+                                            .py(px(2.))
+                                            .rounded(theme.radii.pill)
+                                            .bg(theme.bg_inset)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_secondary)
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.open_folder(pid.clone(), TransitionKind::Forward, cx);
+                                            }))
+                                            .child(icon(IconName::Folder, 10.5, theme.text_muted))
+                                            .child("Folder"),
+                                    )
+                                }),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                rows.push(
+                    div()
+                        .id(("sr-page-row", i))
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap(px(14.))
+                        .px(px(16.))
+                        .py(px(13.))
+                        .cursor_pointer()
+                        .when(is_find_active_row, |d| {
+                            d.bg(with_alpha(theme.warning, if theme.is_dark { 0.14 } else { 0.18 }))
+                                .border_l_2()
+                                .border_color(theme.warning)
+                        })
+                        .when(!is_find_active_row && is_find_match_row, |d| {
+                            d.bg(with_alpha(theme.warning, if theme.is_dark { 0.06 } else { 0.09 }))
+                        })
+                        .hover(|st| st.bg(theme.bg_surface_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if n_open.is_folder() {
+                                this.open_folder(n_open.id.clone(), TransitionKind::Forward, cx);
+                            } else {
+                                this.open_file_default(n_open.clone(), cx);
+                            }
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                this.open_context_menu(ev.position, n_ctx.clone(), cx);
                             }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .flex_none()
-                            .when_some(match_badge, |d, b| {
-                                let (bg_c, brd_c, fg_c) = if is_exact {
-                                    (theme.success_soft, with_alpha(theme.success, 0.35), theme.success)
-                                } else if is_partial {
-                                    (with_alpha(theme.warning, if theme.is_dark { 0.16 } else { 0.12 }), with_alpha(theme.warning, 0.38), theme.warning)
-                                } else if is_ai_only {
-                                    (theme.accent_soft, theme.accent_border, theme.accent)
-                                } else {
-                                    (theme.bg_inset, theme.border_subtle, theme.text_muted)
-                                };
-                                d.child(
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(5.))
+                                .child(
                                     div()
-                                        .px(px(8.))
-                                        .py(px(2.5))
-                                        .rounded(theme.radii.pill)
-                                        .bg(bg_c)
-                                        .border_1()
-                                        .border_color(brd_c)
-                                        .font_family(theme.font_mono)
-                                        .text_size(px(10.5))
-                                        .text_color(fg_c)
-                                        .child(b),
+                                        .flex()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .gap(px(8.))
+                                        .child(icon(kind.icon(), 16., if is_exact { theme.success } else { theme.accent }))
+                                        .child(
+                                            div()
+                                                .font_family(theme.font_display)
+                                                .text_size(px(15.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(title_styled),
+                                        )
+                                        .when_some(meta_chip, |d, chip| {
+                                            d.child(
+                                                div()
+                                                    .px(px(6.))
+                                                    .py(px(1.5))
+                                                    .rounded(px(4.))
+                                                    .bg(theme.bg_inset)
+                                                    .border_1()
+                                                    .border_color(theme.border_subtle)
+                                                    .font_family(theme.font_mono)
+                                                    .text_size(px(10.5))
+                                                    .text_color(theme.text_secondary)
+                                                    .child(chip),
+                                            )
+                                        })
+                                        .when(!clean_loc.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(theme.text_muted)
+                                                    .child(clean_loc),
+                                            )
+                                        })
+                                        .when(!hit.node.is_folder(), |d| {
+                                            d.child(
+                                                div()
+                                                    .font_family(theme.font_mono)
+                                                    .text_size(px(11.))
+                                                    .text_color(theme.text_muted)
+                                                    .child(format_bytes(hit.node.size)),
+                                            )
+                                        })
+                                        .when(sibling_count > 0, |d| {
+                                            let pid_s = parent_id_sib.clone();
+                                            d.child(
+                                                div()
+                                                    .id(("sr-sib", i))
+                                                    .px(px(6.))
+                                                    .py(px(1.5))
+                                                    .rounded(theme.radii.pill)
+                                                    .bg(theme.bg_inset)
+                                                    .border_1()
+                                                    .border_color(theme.border_subtle)
+                                                    .font_family(theme.font_mono)
+                                                    .text_size(px(10.5))
+                                                    .text_color(theme.text_secondary)
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.border_color(theme.accent).text_color(theme.accent))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if let Some(pid) = pid_s.clone() {
+                                                            this.open_folder(pid, TransitionKind::Forward, cx);
+                                                        }
+                                                    }))
+                                                    .child(format!("+{sibling_count} in folder")),
+                                            )
+                                        }),
                                 )
-                            })
-                            .when_some(parent_id, |d, pid| {
-                                d.child(
-                                    Button::icon_only(("sr-open-dir", i), IconName::Folder)
+                                .when_some(snippet_hl, |d, (sn_styled, _)| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(theme.text_secondary)
+                                            .child(sn_styled),
+                                    )
+                                })
+                                .when(show_ai_reason, |d| {
+                                    d.child(
+                                        div()
+                                            .font_family(theme.font_mono)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .child(format!(
+                                                "↳ Related by concept/meaning to \"{}\" (no literal word match in text)",
+                                                active_query
+                                            )),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .flex_none()
+                                .when_some(match_badge, |d, b| {
+                                    let (bg_c, brd_c, fg_c) = badge_colors(is_exact, is_partial, is_ai_only);
+                                    d.child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(2.5))
+                                            .rounded(theme.radii.pill)
+                                            .bg(bg_c)
+                                            .border_1()
+                                            .border_color(brd_c)
+                                            .font_family(theme.font_mono)
+                                            .text_size(px(10.5))
+                                            .text_color(fg_c)
+                                            .child(b),
+                                    )
+                                })
+                                .when_some(parent_id, |d, pid| {
+                                    d.child(
+                                        Button::icon_only(("sr-open-dir", i), IconName::Folder)
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Xs)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_folder(pid.clone(), TransitionKind::Forward, cx);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::icon_only(("sr-insp", i), IconName::Info)
                                         .variant(ButtonVariant::Ghost)
                                         .size(ButtonSize::Xs)
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_folder(pid.clone(), TransitionKind::Forward, cx);
+                                            this.open_inspector(n_insp.clone(), cx);
                                         })),
-                                )
-                            })
-                            .child(
-                                Button::icon_only(("sr-insp", i), IconName::Info)
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Xs)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_inspector(n_insp.clone(), cx);
-                                    })),
-                            ),
-                    )
-                    .into_any_element(),
-            );
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
         }
 
         let exact_cnt = app
@@ -663,7 +920,7 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
                             .text_size(px(12.5))
                             .text_color(theme.text_muted)
                             .child(format!(
-                                "{} result{} ({} exact · {} semantic){}",
+                                "{} result{} ({} exact · {} AI){}",
                                 app.search_hits.len(),
                                 if app.search_hits.len() == 1 { "" } else { "s" },
                                 exact_cnt,
@@ -672,7 +929,11 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
                             )),
                     )
                     .when(app.search_semantic, |d| {
-                        d.child(Badge::new("EmbeddingGemma 2 · active").tone(Tone::Accent).dot(true))
+                        d.child(
+                            Badge::new(if is_phone { "Gemma 2" } else { "EmbeddingGemma 2 · active" })
+                                .tone(Tone::Accent)
+                                .dot(true),
+                        )
                     }),
             )
             .child(
@@ -693,12 +954,14 @@ pub fn render(app: &mut PockApp, _window: &mut Window, cx: &mut Context<PockApp>
     div()
         .flex()
         .flex_col()
-        .gap(px(14.))
-        .child(section_heading(
-            "Search Results",
-            "Exact filename & full-text matches ranked first, enriched by EmbeddingGemma 2 semantic search.",
-            cx,
-        ))
+        .gap(px(if is_phone { 10. } else { 14. }))
+        .when(!is_phone, |d| {
+            d.child(section_heading(
+                "Search Results",
+                "Exact filename & full-text matches ranked first, enriched by EmbeddingGemma 2 semantic search.",
+                cx,
+            ))
+        })
         .child(bar)
         .child(mode_strip)
         .child(saved_strip)
